@@ -6,3 +6,8 @@ export { useViewerTools } from "./useViewerTools.js";
 export type { UseViewerToolsOptions, ViewerToolsHandle } from "./useViewerTools.js";
 export * from "./scan/index.js";
 export { setViewerLanguage, viewerLanguage } from "../i18n.js";
+export { ModelTreePanel, hiddenState, nodeLabel } from "./ModelTreePanel.js";
+export { ViewerSearchPanel, useLocalSelectionSets } from "./ViewerSearchPanel.js";
+export type { SelectionSet } from "./ViewerSearchPanel.js";
+export { SavedViewsPanel } from "./SavedViewsPanel.js";
+export type { SavedView, SavedViewsStore } from "./SavedViewsPanel.js";

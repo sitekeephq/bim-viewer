@@ -248,3 +248,34 @@ describe("far plane (#158)", () => {
     expect(clip(sphere, [0, 10, 0], 100_000).far).toBeLessThan(10_000);
   });
 });
+
+describe("ViewerEngine model tree and search support", () => {
+  it("indexes each model once and drops it on unload", async () => {
+    const arch = fakeModel({ id: "arch", guids: { ga: 1, gb: 2 } });
+    const { engine } = makeEngineStub([arch]);
+    const first = await engine.elementIndex();
+    expect(first.map((r) => [r.modelId, r.localId, r.guid, r.name])).toEqual([["arch", 1, "ga", "El 1"], ["arch", 2, "gb", "El 2"]]);
+    const spy = vi.spyOn(arch, "getItemsData");
+    await engine.elementIndex();
+    expect(spy).not.toHaveBeenCalled();
+    await engine.unload("arch");
+    expect(await engine.elementIndex({ modelIds: ["arch"] })).toEqual([]);
+  });
+
+  it("hides, focuses, selects and shows element groups", async () => {
+    const arch = fakeModel({ id: "arch" });
+    const setVisible = vi.spyOn(arch, "setVisible");
+    const { engine, highlighter } = makeEngineStub([arch]);
+    await engine.setItemsVisible([{ modelId: "arch", ids: [1, 2] }, { modelId: "gone", ids: [3] }], false);
+    expect(setVisible).toHaveBeenCalledWith([1, 2], false);
+    expect(await engine.focusItems([{ modelId: "gone", ids: [3] }])).toBe(false);
+    expect(await engine.focusItems([{ modelId: "arch", ids: [1] }])).toBe(true);
+    expect(await engine.selectItems([{ modelId: "arch", ids: [2] }], false)).toBe(1);
+    expect([...highlighter.selection.select!.arch!]).toEqual([2]);
+    expect(await engine.showItems([{ modelId: "arch", ids: [1] }], { mode: "color", color: "#ff0000" })).toBe(1);
+    expect(highlighter.selection["vt-filter"]).toBeTruthy();
+    await engine.clearItems();
+    expect(highlighter.selection["vt-filter"]).toBeUndefined();
+    expect(await engine.showItems([], { mode: "isolate" })).toBe(0);
+  });
+});

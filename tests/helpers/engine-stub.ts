@@ -129,6 +129,7 @@ export function fakeModel(opts: {
     getLocalIdsByGuids: async (guids: string[]) => guids.map((g) => guidToLocal[g] ?? null),
     getGuidsByLocalIds: async (ids: number[]) => ids.map((id) => localToGuid.get(id) ?? null),
     getLocalIds: async () => [...localIds],
+    getItemsData: async (ids: number[]) => ids.map((id) => ({ _category: { value: "IFCWALL" }, Name: { value: `El ${id}` } })),
     getItemsOfCategories: async () => opts.classes ?? { IfcWall: [1] },
     getMergedBox: async () => new THREE.Box3(new THREE.Vector3(-1, 0, -1), new THREE.Vector3(1, 2, 1)),
     getSection: async () => {
@@ -254,6 +255,7 @@ export function makeEngineStub(models: ReturnType<typeof fakeModel>[] = []) {
     grid,
     baseOffset: null,
     aligned: new Set<string>(),
+    indexCache: new Map(),
     extras: null,
     onSelect: () => undefined,
   });
