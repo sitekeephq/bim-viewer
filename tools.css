@@ -120,3 +120,23 @@
   .vt-rail > button.active, .vt-rail .vt-seg > button.active { color: var(--primary); }
   .vt-topbar button { color: #172033; background: #fff; border-color: #d0d5dd; }
 }
+
+/* Model tree, search and saved views panels (host places them in a side panel) */
+.vt-tree, .vt-search, .vt-views { display: flex; flex-direction: column; gap: 6px; min-width: 240px; max-height: 100%; overflow: auto; }
+.vt-tree-list { list-style: none; margin: 0; padding: 0; }
+.vt-tree-row { display: flex; align-items: center; gap: 4px; min-height: 28px; border-radius: 4px; }
+.vt-tree-row:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.vt-tree-row:hover { background: var(--primary-soft); }
+.vt-tree-row.is-hidden .vt-tree-label { opacity: 0.5; text-decoration: line-through; }
+.vt-tree-caret { width: 20px; padding: 0; text-align: center; flex: none; }
+.vt-tree-label { flex: 1; min-width: 0; text-align: start; background: none; border: 0; padding: 2px 4px; color: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.vt-tree-count { flex: none; padding-inline-end: 4px; }
+.vt-search-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.vt-search-actions > input { flex: 1; min-width: 0; }
+.vt-search-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 260px; overflow: auto; }
+.vt-search-list > li > button:first-child { display: flex; flex-direction: column; align-items: flex-start; width: 100%; text-align: start; background: none; border: 0; padding: 4px 6px; border-radius: 4px; color: inherit; cursor: pointer; }
+.vt-search-list > li > button:first-child:hover, .vt-search-list > li > button:first-child:focus-visible { background: var(--primary-soft); }
+.vt-search-set { display: flex; align-items: center; }
+.vt-search-set > button:first-child { flex: 1; min-width: 0; }
+.vt-search-set.active > button:first-child { color: var(--primary); font-weight: 600; }
+.vt-search-filter > summary { cursor: pointer; }

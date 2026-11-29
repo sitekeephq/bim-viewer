@@ -8,6 +8,8 @@ import * as OBF from "@thatopen/components-front";
 import { LodMode } from "@thatopen/fragments";
 import * as THREE from "three";
 import { cutBaseUnderOverlaysIn } from "./overlay-groups.js";
+import { indexModel, type ElementRecord } from "./element-index.js";
+import { sortStoreys } from "../tools/storeys.js";
 import { rebaseViewpoint, type IssueViewpoint, type Vec3, type ViewerEngineOptions, type ViewpointMeasurement, type ViewpointSections, type ViewpointVisibility, type ViewRule } from "./types.js";
 
 export interface SelectedItem {
@@ -75,6 +77,8 @@ export class ViewerEngine {
   /** Import offset of the first aligned model (model sets / clash view). */
   private baseOffset: THREE.Vector3 | null = null;
   private readonly aligned = new Set<string>();
+  /** Element records per model (model tree and search), built on first use. */
+  private readonly indexCache = new Map<string, Promise<ElementRecord[]>>();
   private pickHandler: ((e: MouseEvent) => void) | null = null;
   onSelect: (item: SelectedItem | null) => void = () => undefined;
   /** Sections and measurements saved with viewpoints; set by the viewer tools. */
@@ -218,6 +222,7 @@ export class ViewerEngine {
   }
 
   async unload(modelId: string): Promise<void> {
+    this.indexCache.delete(modelId);
     if (!this.fragments.list.has(modelId)) return;
     await this.highlighter.clear("select");
     await this.clearComparison();
@@ -899,6 +904,130 @@ export class ViewerEngine {
     await this.world.camera.fitToItems(map);
     this.fragments.core.update(true);
     return found === 2;
+  }
+
+  // ---------------------------------------------------------------- model tree and search
+
+  /**
+   * Element records (class, storey, type, Name, Tag, GlobalId, properties) of the loaded models
+   * (or the given ones). Built once per model; pass `signal.aborted = true` to stop a long scan.
+   */
+  async elementIndex(opts: { modelIds?: string[]; onProgress?: (done: number, total: number) => void; signal?: { aborted: boolean } } = {}): Promise<ElementRecord[]> {
+    const ids = opts.modelIds ?? this.loadedIds;
+    const done = new Map<string, number>();
+    const totals = new Map<string, number>();
+    const parts = await Promise.all(
+      ids.map(async (id) => {
+        const model = this.fragments.list.get(id);
+        if (!model) return [];
+        let pending = this.indexCache.get(id);
+        if (!pending) {
+          pending = indexModel(model as never, id, {
+            signal: opts.signal,
+            onProgress: (d, t) => {
+              done.set(id, d);
+              totals.set(id, t);
+              const sum = (m: Map<string, number>) => [...m.values()].reduce((a, b) => a + b, 0);
+              opts.onProgress?.(sum(done), sum(totals));
+            },
+          });
+          this.indexCache.set(id, pending);
+          // An aborted or failed scan must not stay cached as if it were complete.
+          pending.then(
+            () => opts.signal?.aborted && this.indexCache.get(id) === pending && this.indexCache.delete(id),
+            () => this.indexCache.get(id) === pending && this.indexCache.delete(id),
+          );
+        }
+        return pending;
+      }),
+    );
+    return parts.flat();
+  }
+
+  /** Storey names bottom to top by elevation (all loaded models), for the model tree order. */
+  async storeyOrder(): Promise<string[]> {
+    const rows: { name: string; elevation: number | null }[] = [];
+    for (const model of this.fragments.list.values()) {
+      const ids = Object.values(await model.getItemsOfCategories([/^IFCBUILDINGSTOREY$/i])).flat();
+      if (!ids.length) continue;
+      const data = await model.getItemsData(ids, { attributesDefault: true, relationsDefault: { attributes: false, relations: false } });
+      for (const d of data) {
+        const name = valueOf(d.Name) ?? valueOf(d.LongName);
+        const elevation = Number(valueOf(d.Elevation));
+        if (name) rows.push({ name, elevation: valueOf(d.Elevation) === null || Number.isNaN(elevation) ? null : elevation });
+      }
+    }
+    return sortStoreys(rows).map((r) => r.name);
+  }
+
+  private toMap(groups: { modelId: string; ids: number[] }[]): OBC.ModelIdMap {
+    const map: OBC.ModelIdMap = {};
+    for (const g of groups) {
+      if (!this.fragments.list.has(g.modelId) || !g.ids.length) continue;
+      const set = (map[g.modelId] ??= new Set());
+      for (const id of g.ids) set.add(id);
+    }
+    return map;
+  }
+
+  /** Shows or hides elements (model tree checkboxes). */
+  async setItemsVisible(groups: { modelId: string; ids: number[] }[], visible: boolean): Promise<void> {
+    for (const g of groups) {
+      const model = this.fragments.list.get(g.modelId);
+      if (model && g.ids.length) await model.setVisible(g.ids, visible);
+    }
+    this.fragments.core.update(true);
+  }
+
+  /** Zooms the camera to the elements. */
+  async focusItems(groups: { modelId: string; ids: number[] }[]): Promise<boolean> {
+    const map = this.toMap(groups);
+    if (!Object.keys(map).length) return false;
+    await this.world.camera.fitToItems(map);
+    this.fragments.core.update(true);
+    return true;
+  }
+
+  /** Selects the elements (properties panel opens for the first one), optionally zooming to them. */
+  async selectItems(groups: { modelId: string; ids: number[] }[], zoom = true): Promise<number> {
+    await this.highlighter.clear("select");
+    const map = this.toMap(groups);
+    const count = Object.values(map).reduce((n, s) => n + s.size, 0);
+    if (count) await this.highlighter.highlightByID("select", map, true, zoom);
+    this.fragments.core.update(true);
+    return count;
+  }
+
+  /**
+   * Search / filter result: isolates the elements, or colours them (and fades the rest), and
+   * optionally zooms to them. `clearItems()` brings everything back.
+   */
+  async showItems(groups: { modelId: string; ids: number[] }[], opts: { mode: "isolate" | "color"; color?: string; zoom?: boolean }): Promise<number> {
+    await this.clearItems(false);
+    const map = this.toMap(groups);
+    const count = Object.values(map).reduce((n, s) => n + s.size, 0);
+    if (!count) return 0;
+    if (opts.mode === "isolate") {
+      await this.components.get(OBC.Hider).isolate(map);
+    } else {
+      this.highlighter.styles.set("vt-filter", {
+        color: new THREE.Color(opts.color ?? cssColor("--primary", "#3b6fb5")),
+        opacity: 1,
+        transparent: false,
+        renderedFaces: 0 as const,
+        priority: 3,
+      });
+      await this.highlighter.highlightByID("vt-filter", map, true, false);
+    }
+    if (opts.zoom) await this.world.camera.fitToItems(map);
+    this.fragments.core.update(true);
+    return count;
+  }
+
+  async clearItems(showAll = true): Promise<void> {
+    if (this.highlighter.styles.has("vt-filter") && this.highlighter.selection["vt-filter"]) await this.highlighter.clear("vt-filter");
+    if (showAll && this.fragments.list.size) await this.components.get(OBC.Hider).set(true);
+    this.fragments.core.update(true);
   }
 
   /** Shows every element again but keeps the clash colours. */

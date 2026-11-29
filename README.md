@@ -120,6 +120,25 @@ phone-menu descriptors. Generic 4D/5D simulation painting, cost heat maps and
 canvas recording are exported from the same entry point; hosts provide schedule
 and cost data.
 
+## Model tree, search and saved views
+
+Three side panels for the 3D viewer; the host decides where they go (they use the `tools.css` look).
+
+```tsx
+import { ModelTreePanel, ViewerSearchPanel, SavedViewsPanel, useLocalSelectionSets } from "@sitekeephq/bim-viewer/react";
+import { viewIdFromUrl, withViewId } from "@sitekeephq/bim-viewer";
+
+<ModelTreePanel engine={engine} loadedIds={loaded} onClose={close} />   // storey > class > type, checkboxes, zoom
+<ViewerSearchPanel engine={engine} loadedIds={loaded} {...useLocalSelectionSets("sets:" + projectId)} />
+<SavedViewsPanel engine={engine} loaded={ready} store={store} activeId={viewIdFromUrl(location.search)}
+  onActiveChange={(id) => history.replaceState(null, "", withViewId(location.href, id))} />
+```
+
+- Tree: checkboxes hide / show a storey, class or type (tri-state); the name zooms to it; ArrowRight / ArrowLeft open and close, Space toggles, Esc closes.
+- Search: Name, Tag or GlobalId; a property filter `Pset.Property = value` (also `!=`, `~` contains, `>`, `<`) whose matches can be selected, isolated or coloured; selection sets are lists of GlobalIds kept by the host (`sets`, `onSaveSet`, `onDeleteSet`).
+- Saved views: `store` (list / save / remove) is the host's persistence; a view is an `IssueViewpoint` (camera, visibility, colours, sections, selection). `?view=<id>` is opened once the models are loaded; the link button copies `withViewId(location.href, id)`.
+- Engine calls behind them: `elementIndex()`, `storeyOrder()`, `setItemsVisible()`, `focusItems()`, `selectItems()`, `showItems()`, `clearItems()`. The element index reads the properties of every element once per model, in chunks.
+
 ## Assets and styles
 
 `styles.css` contains the canvas base styles. `tools.css` contains the reusable
