@@ -1,8 +1,10 @@
 export {
   CLASH_COLORS,
+  CLASH_FRAME,
   COMPARE_COLORS,
   FOURD_COLORS,
   ViewerEngine,
+  clashFrame,
   cssColor,
 } from "./core/ViewerEngine.js";
 export type { FourDStatus, SelectedItem, ViewpointExtrasSource } from "./core/ViewerEngine.js";
