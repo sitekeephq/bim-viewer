@@ -1,6 +1,6 @@
 {
   "name": "@sitekeephq/bim-viewer",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Shared BIM viewer engine and React integration for 7Dimensions products",
   "repository": {
     "type": "git",

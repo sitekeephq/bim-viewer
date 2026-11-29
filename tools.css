@@ -19,8 +19,11 @@
 }
 
 /* View cube, top-right. */
-.vt-cube-host { position: absolute; top: 10px; right: 10px; z-index: 5; }
-.vt-cube { position: relative; }
+/* Only the faces take clicks: the cube's square box no longer covers host buttons under it (#206). The host can move
+   the cube and the rail down with --vt-top-offset (e.g. below its own toolbar). */
+.vt-cube-host { position: absolute; top: calc(10px + var(--vt-top-offset, 0px)); right: 10px; z-index: 5; pointer-events: none; }
+.vt-cube { position: relative; pointer-events: none; }
+.vt-cube-face { pointer-events: auto; }
 .vt-cube-body { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-style: preserve-3d; }
 .vt-cube-face {
   position: absolute; left: 0; top: 0; display: grid; place-items: center; padding: 0; box-sizing: border-box;
@@ -32,8 +35,8 @@
 
 /* Tool rail under the cube. */
 .vt-rail {
-  position: absolute; top: 118px; right: 10px; z-index: 5; display: flex; flex-direction: column; gap: 4px;
-  width: 84px; max-height: calc(100% - 128px); overflow-y: auto; padding: 4px; border-radius: var(--radius);
+  position: absolute; top: calc(118px + var(--vt-top-offset, 0px)); right: 10px; z-index: 5; display: flex; flex-direction: column; gap: 4px;
+  width: 84px; max-height: calc(100% - 128px - var(--vt-top-offset, 0px)); overflow-y: auto; padding: 4px; border-radius: var(--radius);
   background: var(--vt-glass); box-shadow: var(--shadow);
 }
 .vt-rail > button, .vt-seg > button {
@@ -50,7 +53,7 @@
 
 /* Panels open next to the rail. */
 .vt-panel {
-  position: absolute; top: 118px; right: 104px; z-index: 6; width: 280px; max-height: calc(100% - 128px); overflow-y: auto;
+  position: absolute; top: calc(118px + var(--vt-top-offset, 0px)); right: 104px; z-index: 6; width: 280px; max-height: calc(100% - 128px - var(--vt-top-offset, 0px)); overflow-y: auto;
   padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow);
 }
 .vt-panel p { margin: 6px 0; }
@@ -104,7 +107,7 @@
 
 @media (max-width: 700px) {
   .vt-rail { display: none; }
-  .vt-cube-host { top: 54px; }
+  .vt-cube-host { top: calc(54px + var(--vt-top-offset, 0px)); }
   .vt-panel, .vt-help { top: auto; left: 10px; right: 10px; bottom: 10px; width: auto; max-height: 48%; }
   .vt-topbar { top: auto; bottom: 10px; left: 10px; right: 10px; transform: none; max-width: none; flex-wrap: wrap; }
   .vt-brand.walking { display: none; }

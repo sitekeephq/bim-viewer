@@ -889,8 +889,10 @@ export class ViewerEngine {
     }
     if (!found) return false;
     if (opts.isolate !== false) await this.components.get(OBC.Hider).isolate(map);
+    let point: THREE.Vector3 | null = null;
     if (opts.point) {
       const p = await this.ifcToScene(opts.point, opts.a.modelId);
+      point = p;
       if (p) {
         const mesh = new THREE.Mesh(
           new THREE.SphereGeometry(0.06, 16, 12),
@@ -901,9 +903,34 @@ export class ViewerEngine {
         this.clashMarker.add(mesh);
       }
     }
-    await this.world.camera.fitToItems(map);
+    await this.frameClash(map, point);
     this.fragments.core.update(true);
     return found === 2;
+  }
+
+  /**
+   * Frames the clash itself, not the two whole elements: a long pipe through a slab used to fit both
+   * elements, so the clash was a few pixels on screen (#206). The sphere is centred on the clash point
+   * (else the overlap of the two boxes, else the gap between them) and sized from the overlap, kept
+   * between CLASH_FRAME.min and CLASH_FRAME.max metres; the view direction stays as it is.
+   */
+  private async frameClash(map: OBC.ModelIdMap, point: THREE.Vector3 | null): Promise<void> {
+    const boxes: THREE.Box3[] = [];
+    for (const [modelId, ids] of Object.entries(map)) {
+      const model = this.fragments.list.get(modelId);
+      if (!model) continue;
+      for (const id of ids) {
+        try {
+          const box = await model.getMergedBox([id]);
+          if (!box.isEmpty()) boxes.push(box);
+        } catch {
+          /* no geometry for this element: framed from the point or the other element */
+        }
+      }
+    }
+    const sphere = clashFrame(boxes, point);
+    if (!sphere) return this.world.camera.fitToItems(map);
+    await this.world.camera.controls.fitToSphere(sphere, true);
   }
 
   // ---------------------------------------------------------------- model tree and search
@@ -1168,4 +1195,32 @@ function toGroups(data: Data): { name: string; rows: [string, string][] }[] {
     }
   }
   return groups;
+}
+
+/** Radius limits (metres) of the sphere a clash is framed with. */
+export const CLASH_FRAME = { min: 0.75, max: 6 } as const;
+
+/**
+ * The sphere to frame a clash with: centred on the clash point, else on the overlap of the boxes (hard
+ * clash), else halfway between the boxes' nearest points (clearance clash); radius from the overlap or
+ * gap size, clamped to CLASH_FRAME. Null without any box or point.
+ */
+export function clashFrame(boxes: readonly THREE.Box3[], point: THREE.Vector3 | null): THREE.Sphere | null {
+  const [a, b] = boxes;
+  let region: THREE.Box3 | null = null;
+  if (a && b) {
+    const overlap = a.clone().intersect(b);
+    if (!overlap.isEmpty()) region = overlap;
+    else {
+      // Clearance clash: the box spanning the nearest points of the two boxes.
+      const pa = a.clampPoint(b.getCenter(new THREE.Vector3()), new THREE.Vector3());
+      const pb = b.clampPoint(pa, new THREE.Vector3());
+      region = new THREE.Box3().setFromPoints([pa, pb]);
+    }
+  } else if (a) region = a.clone();
+  if (!region && !point) return null;
+  const center = point?.clone() ?? region!.getCenter(new THREE.Vector3());
+  const size = region ? region.getSize(new THREE.Vector3()).length() : 0;
+  const radius = Math.min(CLASH_FRAME.max, Math.max(CLASH_FRAME.min, size * 1.5));
+  return new THREE.Sphere(center, radius);
 }
