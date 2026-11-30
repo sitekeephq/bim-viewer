@@ -10,6 +10,8 @@ export {
 export type { FourDStatus, SelectedItem, ViewpointExtrasSource } from "./core/ViewerEngine.js";
 export type {
   IssueViewpoint,
+  LoadProgress,
+  LoadStage,
   Vec3,
   ViewRule,
   ViewerCameraState,
