@@ -224,7 +224,8 @@ export function makeEngineStub(models: ReturnType<typeof fakeModel>[] = []) {
     core: {
       settings: { graphicsQuality: 0 },
       update: () => undefined,
-      load: async (_buffer: ArrayBuffer, opts: { modelId: string }) => {
+      load: async (_buffer: ArrayBuffer, opts: { modelId: string; onProgress?: (e: { modelId: string; stage: string; progress: number }) => void }) => {
+        for (const stage of ["decompressing", "parsing", "generating"]) opts.onProgress?.({ modelId: opts.modelId, stage, progress: 1 });
         const model = fakeModel({ id: opts.modelId });
         list.set(opts.modelId, model);
       },
@@ -237,6 +238,7 @@ export function makeEngineStub(models: ReturnType<typeof fakeModel>[] = []) {
   const grid = { three: new THREE.Mesh() };
   const engine = Object.create(ViewerEngine.prototype) as ViewerEngine;
   Object.assign(engine, {
+    loading: new Map(),
     components,
     world: {
       scene: { three: scene },

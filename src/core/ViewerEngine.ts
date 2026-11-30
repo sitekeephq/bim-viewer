@@ -10,7 +10,7 @@ import * as THREE from "three";
 import { cutBaseUnderOverlaysIn } from "./overlay-groups.js";
 import { indexModel, type ElementRecord } from "./element-index.js";
 import { sortStoreys } from "../tools/storeys.js";
-import { rebaseViewpoint, type IssueViewpoint, type Vec3, type ViewerEngineOptions, type ViewpointMeasurement, type ViewpointSections, type ViewpointVisibility, type ViewRule } from "./types.js";
+import { rebaseViewpoint, type IssueViewpoint, type LoadProgress, type LoadStage, type Vec3, type ViewerEngineOptions, type ViewpointMeasurement, type ViewpointSections, type ViewpointVisibility, type ViewRule } from "./types.js";
 
 export interface SelectedItem {
   modelId: string;
@@ -47,6 +47,15 @@ const MAX_VISIBILITY_GUIDS = 20000;
  */
 const SOLID_AT_ANY_DISTANCE = 4 / 3;
 
+/** Overall percent at the end of downloading and of reading (the rest is drawing). */
+const LOAD_SHARE = { download: 60, read: 80 } as const;
+/** Time constant of the drawing percent (no count comes from the worker): ~63 % of the way after it. */
+const DRAW_CREEP_MS = 4000;
+/** Order of the Fragments worker's loading stages within "reading". */
+const READ_STEPS: Record<string, number> = { decompressing: 0, parsing: 1, generating: 2 };
+/** Longest wait for the first full draw of a loaded model. */
+const DRAW_WAIT_MS = 20_000;
+
 /** How far the ground grid sits under the lowest model (metres). */
 const GRID_GAP = 0.1;
 
@@ -60,6 +69,8 @@ const MAX_DEPTH_RATIO = 1e6;
 const _eye = new THREE.Vector3();
 
 export class ViewerEngine {
+  /** Loads in flight, by model id (load). */
+  private readonly loading = new Map<string, Promise<void>>();
   readonly components = new OBC.Components();
   readonly world: World;
   readonly fragments: OBC.FragmentsManager;
@@ -196,15 +207,52 @@ export class ViewerEngine {
     return [...this.fragments.list.keys()];
   }
 
-  async load(modelId: string, url: string, onProgress?: (pct: number) => void): Promise<void> {
-    if (this.fragments.list.has(modelId)) return;
+  /**
+   * Downloads and opens a Fragments model. `onProgress` gets the overall percent (0–100) and the
+   * stage: downloading (by bytes when the size is known), reading (the Fragments worker decompresses
+   * and parses it), drawing (the worker sends every visible piece) and ready. The promise resolves
+   * when the model is in the scene (drawing has started); "ready" follows once it is fully drawn.
+   * A second call for a model that is still loading waits for the first one instead of loading it twice.
+   */
+  load(modelId: string, url: string, onProgress?: (pct: number, progress: LoadProgress) => void): Promise<void> {
+    if (this.fragments.list.has(modelId)) return Promise.resolve();
+    const pending = this.loading.get(modelId);
+    if (pending) return pending;
+    const run = this.loadOnce(modelId, url, onProgress).finally(() => this.loading.delete(modelId));
+    this.loading.set(modelId, run);
+    return run;
+  }
+
+  private async loadOnce(modelId: string, url: string, onProgress?: (pct: number, progress: LoadProgress) => void): Promise<void> {
+    let last = "";
+    const report = (stage: LoadStage, pct: number, bytes?: { loaded: number; total: number | null }) => {
+      const percent = Math.max(0, Math.min(100, Math.floor(pct)));
+      // Called for every network chunk: passed on when the percent or the stage changes (and for
+      // every chunk of a download of unknown size, whose bytes are the only progress there is).
+      const key = `${stage}:${percent}`;
+      if (key === last && !(bytes && !bytes.total)) return;
+      last = key;
+      onProgress?.(percent, { stage, percent, ...(bytes && { loaded: bytes.loaded, total: bytes.total }) });
+    };
+    report("downloading", 0, { loaded: 0, total: null });
     const res = await fetch(url, { credentials: "same-origin" });
     if (!res.ok) throw new Error(vt("load.failed", { status: res.status }));
-    const buffer = await res.arrayBuffer();
-    onProgress?.(60);
+    const buffer = await readBody(res, (loaded, total) =>
+      report("downloading", total ? (loaded / total) * LOAD_SHARE.download : 0, { loaded, total }),
+    );
+    report("reading", LOAD_SHARE.download);
     this.fragments.core.settings.graphicsQuality = SOLID_AT_ANY_DISTANCE;
     try {
-      await this.fragments.core.load(buffer, { modelId, camera: this.world.camera.three });
+      await this.fragments.core.load(buffer, {
+        modelId,
+        camera: this.world.camera.three,
+        onProgress: (e) => {
+          const step = READ_STEPS[e.stage];
+          if (step === undefined) return;
+          const share = (LOAD_SHARE.read - LOAD_SHARE.download) / 3;
+          report("reading", LOAD_SHARE.download + share * (step + Math.max(0, Math.min(1, e.progress))));
+        },
+      });
     } catch (error) {
       // The Fragments worker rejects with a string ("Error: Fragments: Malformed fragments data!").
       const detail = error instanceof Error ? error.message : String(error).replace(/^Error:\s*/, "");
@@ -213,12 +261,30 @@ export class ViewerEngine {
     // After the worker has the model. On insert, setLodMode rejects with "Model not found".
     // Wires are the other way a far view draws the frame over the envelope.
     const loaded = this.fragments.list.get(modelId);
-    if (loaded) {
-      await loaded.setLodMode(LodMode.ALL_GEOMETRY);
-      this.fragments.core.update(true);
-    }
+    if (loaded) await loaded.setLodMode(LodMode.ALL_GEOMETRY);
     this.placeGrid();
-    onProgress?.(100);
+    report("drawing", LOAD_SHARE.read);
+    // load() resolves here, so the host can fit the camera while the pieces arrive; the drawing
+    // goes on and is reported until the worker has sent every piece the camera sees (a forced
+    // update). Before, a large model looked loaded while its pieces were still arriving for
+    // seconds. The worker sends no count, so the percent creeps towards 99 by time meanwhile.
+    void this.reportDrawn(modelId, (pct) => report("drawing", pct)).then(() => report("ready", 100));
+  }
+
+  /** Waits (at most DRAW_WAIT_MS) until the loaded models are fully drawn; `tick` gets the creeping percent. */
+  private async reportDrawn(modelId: string, tick: (pct: number) => void): Promise<void> {
+    if (!this.fragments.list.has(modelId)) return;
+    const start = Date.now();
+    const timer = setInterval(() => {
+      const t = (Date.now() - start) / DRAW_CREEP_MS;
+      tick(LOAD_SHARE.read + (99 - LOAD_SHARE.read) * (1 - Math.exp(-t)));
+    }, 250);
+    try {
+      // Capped: with section planes the forced update can wait for a camera move (see init).
+      await settleWithin(this.fragments.core.update(true), DRAW_WAIT_MS);
+    } finally {
+      clearInterval(timer);
+    }
   }
 
   async unload(modelId: string): Promise<void> {
@@ -1223,4 +1289,51 @@ export function clashFrame(boxes: readonly THREE.Box3[], point: THREE.Vector3 | 
   const size = region ? region.getSize(new THREE.Vector3()).length() : 0;
   const radius = Math.min(CLASH_FRAME.max, Math.max(CLASH_FRAME.min, size * 1.5));
   return new THREE.Sphere(center, radius);
+}
+
+/**
+ * Reads a response body, reporting bytes as they arrive. The total is the decoded size the server
+ * names (X-Decoded-Length, for a compressed response) or Content-Length when the body is not
+ * compressed; null when unknown.
+ */
+export async function readBody(res: Response, onBytes: (loaded: number, total: number | null) => void): Promise<ArrayBuffer> {
+  const header = (name: string) => {
+    const n = Number(res.headers.get(name));
+    return Number.isFinite(n) && n > 0 ? n : null;
+  };
+  const total = header("x-decoded-length") ?? (res.headers.get("content-encoding") ? null : header("content-length"));
+  if (!res.body) {
+    const buffer = await res.arrayBuffer();
+    onBytes(buffer.byteLength, total ?? buffer.byteLength);
+    return buffer;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let loaded = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    loaded += value.byteLength;
+    onBytes(loaded, total);
+  }
+  const out = new Uint8Array(loaded);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.byteLength;
+  }
+  return out.buffer;
+}
+
+/** Waits for a promise, at most `ms`; a rejection counts as settled. */
+async function settleWithin(p: Promise<unknown> | unknown, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    Promise.resolve(p).catch(() => undefined),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ms);
+    }),
+  ]);
+  clearTimeout(timer);
 }

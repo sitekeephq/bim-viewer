@@ -42,6 +42,12 @@ export function ModelViewer() {
 }
 ```
 
+`engine.load(id, url, onProgress)` reports the overall percent and the stage
+(`downloading` by bytes, `reading`, `drawing`, `ready`). The promise resolves once
+the model is in the scene; `ready` follows when every visible piece is drawn. The
+download percent needs the size: `Content-Length`, or `X-Decoded-Length` when the
+server compresses the response.
+
 `extensions` add host-specific behavior without adding application dependencies
 to the shared package:
 
