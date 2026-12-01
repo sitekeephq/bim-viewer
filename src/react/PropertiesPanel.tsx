@@ -36,10 +36,13 @@ async function copyText(text: string): Promise<boolean> {
 export function PropertiesPanel({
   selected,
   onClose,
+  onFocus,
   classLabel = defaultClassLabel,
 }: {
   selected: SelectedItem;
   onClose(): void;
+  /** "Seçime odaklan" button (e.g. `engine.focusSelection()`); hidden when not given. */
+  onFocus?(): void;
   classLabel?: (category: string) => string;
 }) {
   const [copied, setCopied] = useState<string | null>(null);
@@ -63,6 +66,11 @@ export function PropertiesPanel({
       <div className="row">
         <h3 style={{ margin: 0 }}>{selected.name ?? (selected.category ? classLabel(selected.category) : vt("props.element"))}</h3>
         <div className="spacer" />
+        {onFocus && (
+          <button type="button" className="ghost small" title={vt("props.focus")} aria-label={vt("props.focus")} onClick={onFocus}>
+            ◎
+          </button>
+        )}
         <button className="ghost small" aria-label={vt("props.clearSelection")} onClick={onClose}>
           ✕
         </button>

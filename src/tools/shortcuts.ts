@@ -63,6 +63,7 @@ export function shortcutHelp(): { keys: string; text: string }[] {
     { keys: "Q · E", text: vt("help.walkUpDown") },
     { keys: vt("help.keys.doubleClick"), text: vt("help.walkHere") },
     { keys: "F", text: vt("help.fit") },
+    { keys: vt("help.keys.mouse"), text: vt("help.orbit") },
     { keys: "K", text: vt("help.plane") },
     { keys: "B", text: vt("help.box") },
     { keys: "M", text: vt("help.measure") },

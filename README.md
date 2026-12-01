@@ -109,9 +109,20 @@ values; use `shortcutHelp()` and `measureKindLabel()` for the current language.
 
 ### Zoom
 
-The wheel and pinch zoom towards the point under the cursor and passes through the orbit point
-instead of stalling near it. `ViewerEngine.create(container, { zoomToCursor: false })` keeps the
-camera-controls defaults. The far clipping plane grows with the loaded models and the camera's
+From 0.10.0 the navigator (`engine.nav`, `src/core/camera-nav.ts`) takes over the wheel and the
+pinch: one mouse notch moves 15 % of the distance to the model point under the cursor (any
+distance, any orbit target), a fast macOS flick counts as one notch, trackpad scrolling is
+continuous, a trackpad pinch (ctrl + wheel) and a two-finger pinch on touch screens follow the
+fingers, and the camera never reaches or passes the point. The steps are smoothed. Orbiting turns
+around the selected elements' box centre while something is selected (`engine.orbitPivot()`),
+otherwise around the point under the pointer; a small marker shows the pivot while turning. The
+camera never jumps when the pivot changes. `F` frames the selection when there is one
+(`engine.focusSelection()`), else fits the model; a double-click on a non-floor element frames it.
+`engine.fit()` frames every corner of the models' box from the current view direction, so long
+line models fill the screen. The zoom sensitivity (0.25–2) is in the help panel
+(`engine.setZoomSensitivity`), stored per browser. Walking starts at a speed that grows with the
+model size (human pace in a building, up to 6 m/s along a kilometres-long model).
+`ViewerEngine.create(container, { zoomToCursor: false })` keeps the camera-controls defaults. The far clipping plane grows with the loaded models and the camera's
 distance (from 0.6.1), so long models such as a 12 km line stay visible after Fit. From 0.6.2 the near
 plane follows the camera distance too (clamped 0.001 to 1 m, far/near at most 1e6, perspective and
 orthographic), so small models (a 0.4 m part) are no longer cut in half after Fit or a close zoom.

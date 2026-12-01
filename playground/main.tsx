@@ -217,7 +217,7 @@ function Viewer({ onRemount }: { onRemount(): void }) {
       </div>
       {selected && (
         <aside className="pg-props" aria-label="Özellikler">
-          <PropertiesPanel selected={selected} onClose={() => void engine?.highlighter.clear("select")} />
+          <PropertiesPanel selected={selected} onClose={() => void engine?.highlighter.clear("select")} onFocus={() => void engine?.focusSelection()} />
         </aside>
       )}
       {engine && (
