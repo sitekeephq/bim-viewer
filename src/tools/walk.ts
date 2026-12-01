@@ -7,6 +7,7 @@
  */
 import * as THREE from "three";
 import type { ViewerEngine } from "../core/ViewerEngine.js";
+import { walkSpeedForModel } from "../core/camera-math.js";
 import {
   EYE_HEIGHT,
   MAX_STEP,
@@ -34,6 +35,8 @@ const PROBE_MS = 40;
 export class WalkController {
   active = false;
   speed: number = WALK_SPEED.default;
+  /** The user moved the speed slider: the size-based default no longer applies. */
+  private speedChosen = false;
   pointerLocked = false;
   onChange: () => void = () => undefined;
 
@@ -82,6 +85,10 @@ export class WalkController {
       this.applyCamera();
     }
     if (this.active) return;
+    if (!this.speedChosen) {
+      const box = this.engine.sceneBounds();
+      this.speed = walkSpeedForModel(box ? box.getSize(new THREE.Vector3()).length() : null, WALK_SPEED);
+    }
     this.active = true;
     controls.enabled = false;
     const c = this.canvas;
@@ -132,6 +139,7 @@ export class WalkController {
   }
 
   setSpeed(speed: number) {
+    this.speedChosen = true;
     this.speed = Math.max(WALK_SPEED.min, Math.min(WALK_SPEED.max, speed));
     this.onChange();
   }

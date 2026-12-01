@@ -8,6 +8,8 @@ import * as OBF from "@thatopen/components-front";
 import { LodMode } from "@thatopen/fragments";
 import * as THREE from "three";
 import { cutBaseUnderOverlaysIn } from "./overlay-groups.js";
+import { CameraNavigator } from "./camera-nav.js";
+import { clipPlanes, DEFAULT_FAR, DEFAULT_NEAR, fitDistance } from "./camera-math.js";
 import { indexModel, type ElementRecord } from "./element-index.js";
 import { sortStoreys } from "../tools/storeys.js";
 import { rebaseViewpoint, type IssueViewpoint, type LoadProgress, type LoadStage, type Vec3, type ViewerEngineOptions, type ViewpointMeasurement, type ViewpointSections, type ViewpointVisibility, type ViewRule } from "./types.js";
@@ -59,14 +61,8 @@ const DRAW_WAIT_MS = 20_000;
 /** How far the ground grid sits under the lowest model (metres). */
 const GRID_GAP = 0.1;
 
-/** That Open's camera far plane (metres); clipping only ever grows past it (fitClipping). */
-const DEFAULT_FAR = 1000;
-/** That Open's perspective near plane (metres). It cut a 0.4 m model in half after Fit (#QA 1.0.1). */
-const DEFAULT_NEAR = 1;
-const MIN_NEAR = 0.001;
-/** Largest far/near ratio kept, so the depth buffer still separates surfaces. */
-const MAX_DEPTH_RATIO = 1e6;
 const _eye = new THREE.Vector3();
+const _target = new THREE.Vector3();
 
 export class ViewerEngine {
   /** Loads in flight, by model id (load). */
@@ -77,6 +73,12 @@ export class ViewerEngine {
   readonly highlighter: OBF.Highlighter;
   /** Bounding sphere of the loaded models (placeGrid), for the far plane. */
   private sceneSphere: THREE.Sphere | null = null;
+  private sceneBox: THREE.Box3 | null = null;
+  /** Centre of the selected elements' box (the orbit pivot while something is selected). */
+  private selectionCenter: THREE.Vector3 | null = null;
+  private selectionToken = 0;
+  /** Wheel / pinch zoom to the cursor and the orbit pivot (camera-nav.ts); null with zoomToCursor: false. */
+  nav: CameraNavigator | null = null;
   private readonly pins = new THREE.Group();
   private readonly clashMarker = new THREE.Group();
   /** BCF lines / points of the applied viewpoint. */
@@ -136,21 +138,40 @@ export class ViewerEngine {
   }
 
   /**
-   * Wheel and pinch zoom (camera-controls defaults dolly towards the orbit point and slow down
-   * near it, so zooming in on a long or large model stalls):
-   * - towards the point under the cursor or between the fingers;
-   * - past the orbit point: at the minimum distance the target moves forward with the camera;
-   * - steps proportional to the distance, a little faster than the default.
-   * `zoomToCursor: false` keeps the old behaviour.
+   * camera-controls settings behind the navigator (camera-nav.ts), which takes over the wheel and
+   * the pinch: middle-drag dolly towards the cursor, no distance limits (the navigator bounds the
+   * zoom itself). `zoomToCursor: false` keeps the camera-controls defaults and no navigator.
    */
   private configureZoom() {
     if (this.options.zoomToCursor === false) return;
     const controls = this.world.camera.controls;
     controls.dollyToCursor = true;
     controls.infinityDolly = true;
-    controls.minDistance = 0.3;
+    controls.minDistance = 1e-3;
     controls.maxDistance = Infinity;
     controls.dollySpeed = 1.2;
+  }
+
+  private createNavigator() {
+    if (this.options.zoomToCursor === false) return;
+    const canvas = this.world.renderer!.three.domElement;
+    this.nav = new CameraNavigator(
+      {
+        controls: this.world.camera.controls,
+        camera: () => this.world.camera.three as THREE.PerspectiveCamera | THREE.OrthographicCamera,
+        canvas,
+        scene: this.world.scene.three,
+        raycast: async (x, y) => {
+          if (!this.fragments.list.size) return null;
+          const hit = await this.fragments.raycast({ camera: this.world.camera.three, mouse: new THREE.Vector2(x, y), dom: canvas });
+          return hit ? new THREE.Vector3(hit.point.x, hit.point.y, hit.point.z) : null;
+        },
+        selectionCenter: () => this.selectionCenter,
+        sceneSphere: () => this.sceneSphere,
+        markerColor: () => cssColor("--primary", "#3b6fb5"),
+      },
+      this.container,
+    );
   }
 
   static async create(
@@ -166,6 +187,7 @@ export class ViewerEngine {
     // The worker is copied next to the app (scripts/copy-worker.mjs) so it works offline.
     this.fragments.init(this.options.workerUrl ?? "/fragments-worker.mjs");
     this.configureZoom();
+    this.createNavigator();
     this.world.camera.controls.addEventListener("rest", () => this.fragments.core.update(true));
     this.world.camera.controls.addEventListener("update", () => {
       this.fitClipping();
@@ -174,6 +196,7 @@ export class ViewerEngine {
     // Plan view switches to the orthographic camera: models must cull and pick LODs with it.
     this.world.camera.projection.onChanged.add((camera: THREE.PerspectiveCamera | THREE.OrthographicCamera) => {
       this.fitClipping();
+      this.nav?.configure();
       for (const model of this.fragments.list.values()) model.useCamera(camera);
       this.fragments.core.update(true);
     });
@@ -199,8 +222,15 @@ export class ViewerEngine {
       // Settled like the Highlighter's own call: dispose() clears the highlights after Fragments is gone.
       if (this.fragments.initialized) this.fragments.core.update(true).catch(() => undefined);
     };
-    this.highlighter.events.select!.onHighlight.add((map) => void this.emitSelection(map));
-    this.highlighter.events.select!.onClear.add(() => this.onSelect(null));
+    this.highlighter.events.select!.onHighlight.add((map) => {
+      void this.updateSelectionCenter(map);
+      void this.emitSelection(map);
+    });
+    this.highlighter.events.select!.onClear.add(() => {
+      this.selectionToken++;
+      this.selectionCenter = null;
+      this.onSelect(null);
+    });
   }
 
   get loadedIds(): string[] {
@@ -316,14 +346,15 @@ export class ViewerEngine {
     this.grid.three.position.y = Number.isFinite(bottom) ? Math.min(0, bottom - GRID_GAP) : 0;
     this.sceneSphere = all.isEmpty() ? null : all.getBoundingSphere(new THREE.Sphere());
     if (this.sceneSphere && !Number.isFinite(this.sceneSphere.radius)) this.sceneSphere = null;
+    this.sceneBox = this.sceneSphere ? all : null;
     this.fitClipping();
   }
 
   /**
-   * The far plane reaches past the farthest loaded model point, from where the camera is and from
-   * where it is moving to. That Open's 1000 m far plane used to be enough because Orbit capped the
-   * distance at 300 m; with free zoom (configureZoom) Fit stands a 12 km line model ~12 km away
-   * and the far plane clipped everything, the grid included (#158).
+   * Near and far planes for the loaded models (clipPlanes in camera-math.ts). Far reaches past the
+   * farthest model point from where the camera is and where it is moving to (#158: Fit stands a
+   * 12 km line model ~12 km away). Near follows the distance to the models' box, or inside it the
+   * orbit distance, so a small part at one end of a long model is not cut (QA 1.0.1).
    */
   private fitClipping() {
     const camera = this.world.camera.three as THREE.PerspectiveCamera | THREE.OrthographicCamera;
@@ -332,14 +363,17 @@ export class ViewerEngine {
     let far = DEFAULT_FAR;
     let near = DEFAULT_NEAR;
     if (sphere) {
-      const now = camera.position.distanceTo(sphere.center);
-      const next = this.world.camera.controls.getPosition(_eye, true).distanceTo(sphere.center);
-      far = Math.max(DEFAULT_FAR, (Math.max(now, next) + sphere.radius) * 1.2);
-      // The near plane follows the closest the camera is (now or where it is moving to), so a
-      // small model or a close zoom is not cut; never beyond 1 m, and far/near stays sane.
-      near = THREE.MathUtils.clamp(Math.min(now, next) * 0.01, MIN_NEAR, DEFAULT_NEAR);
-      near = Math.max(near, far / MAX_DEPTH_RATIO);
-      if (camera instanceof THREE.OrthographicCamera) near = Math.min(near, 0.1);
+      const controls = this.world.camera.controls;
+      const next = controls.getPosition(_eye, true);
+      const box = this.sceneBox ?? sphere.getBoundingBox(new THREE.Box3());
+      const orbit = controls.getTarget ? next.distanceTo(controls.getTarget(_target, true)) : Infinity;
+      ({ near, far } = clipPlanes({
+        centerDistances: [camera.position.distanceTo(sphere.center), next.distanceTo(sphere.center)],
+        sphereRadius: sphere.radius,
+        boxDistances: [box.distanceToPoint(camera.position), box.distanceToPoint(next)],
+        orbitDistance: orbit,
+        orthographic: camera instanceof THREE.OrthographicCamera,
+      }));
     }
     // Grow at once; shrink only when the plane is well past what is needed (no churn per frame).
     const farOk = camera.far >= far && camera.far <= far * 2;
@@ -350,9 +384,96 @@ export class ViewerEngine {
     camera.updateProjectionMatrix();
   }
 
+  /** "Sığdır": frames every loaded model from the current view direction. */
   async fit(): Promise<void> {
     if (!this.fragments.list.size) return;
-    await this.world.camera.fitToItems();
+    const box = this.sceneBox;
+    if (!box || box.isEmpty()) return this.world.camera.fitToItems();
+    await this.frameBox(box, 1.1);
+  }
+
+  /**
+   * Frames a box from the current view direction: every corner inside the view (fitDistance), not
+   * the bounding sphere, so a long line model seen at an angle fills the screen. Orthographic
+   * cameras keep That Open's sphere fit.
+   */
+  async frameBox(box: THREE.Box3, padding = 1.15): Promise<void> {
+    const camera = this.world.camera.three;
+    const controls = this.world.camera.controls;
+    if (!(camera instanceof THREE.PerspectiveCamera)) {
+      await controls.fitToSphere(box.getBoundingSphere(new THREE.Sphere()), true);
+      return;
+    }
+    this.nav?.settle();
+    const eye = controls.getPosition(new THREE.Vector3(), true);
+    const target = controls.getTarget(new THREE.Vector3(), true);
+    const forward = target.clone().sub(eye);
+    if (forward.lengthSq() < 1e-12) forward.set(-1, -1, -1);
+    forward.normalize();
+    const size = box.getSize(new THREE.Vector3());
+    const distance = fitDistance(box.min.toArray(), box.max.toArray(), {
+      forward: forward.toArray(),
+      up: camera.up.toArray(),
+      fovDeg: camera.fov,
+      aspect: camera.aspect,
+      padding,
+      minDistance: Math.max(0.3, size.length() * 0.05),
+    });
+    const center = box.getCenter(new THREE.Vector3());
+    const at = center.clone().addScaledVector(forward, -distance);
+    await controls.setFocalOffset(0, 0, 0, false);
+    await controls.setLookAt(at.x, at.y, at.z, center.x, center.y, center.z, true);
+    this.fragments.core.update(true);
+  }
+
+  /** "Seçime odaklan": frames the selected elements; false when nothing is selected. */
+  async focusSelection(): Promise<boolean> {
+    const box = await this.selectionBox(this.highlighter.selection.select ?? {});
+    if (!box) return false;
+    await this.frameBox(box, 1.4);
+    return true;
+  }
+
+  /** Orbit pivot while something is selected: the selection's box centre (null otherwise). */
+  orbitPivot(): [number, number, number] | null {
+    const c = this.selectionCenter;
+    return c ? [c.x, c.y, c.z] : null;
+  }
+
+  /** Zoom sensitivity (0.25–2, default 1), remembered per browser. */
+  get zoomSensitivity(): number {
+    return this.nav?.zoomSensitivity ?? 1;
+  }
+
+  setZoomSensitivity(value: number) {
+    this.nav?.setZoomSensitivity(value);
+  }
+
+  /** Box of all loaded models (scene coordinates), null when nothing is loaded. */
+  sceneBounds(): THREE.Box3 | null {
+    return this.sceneBox ? this.sceneBox.clone() : null;
+  }
+
+  private async selectionBox(map: OBC.ModelIdMap): Promise<THREE.Box3 | null> {
+    const box = new THREE.Box3();
+    for (const [modelId, ids] of Object.entries(map)) {
+      const model = this.fragments.list.get(modelId);
+      if (!model || !ids.size) continue;
+      try {
+        const b = await model.getMergedBox([...ids]);
+        if (!b.isEmpty()) box.union(b);
+      } catch {
+        // Elements without geometry.
+      }
+    }
+    return box.isEmpty() ? null : box;
+  }
+
+  private async updateSelectionCenter(map: OBC.ModelIdMap) {
+    const token = ++this.selectionToken;
+    const box = await this.selectionBox(map);
+    if (token !== this.selectionToken) return;
+    this.selectionCenter = box ? box.getCenter(new THREE.Vector3()) : null;
   }
 
   private async emitSelection(map: OBC.ModelIdMap) {
@@ -384,6 +505,7 @@ export class ViewerEngine {
 
   /** Current camera, loaded models and selection as an issue viewpoint (with a snapshot). */
   async viewpoint(): Promise<IssueViewpoint> {
+    this.nav?.settle();
     const controls = this.world.camera.controls;
     const pos = controls.getPosition(new THREE.Vector3());
     const target = controls.getTarget(new THREE.Vector3());
@@ -876,6 +998,7 @@ export class ViewerEngine {
   }
 
   cameraState(): { position: [number, number, number]; target: [number, number, number]; projection: "perspective" | "orthographic" } {
+    this.nav?.settle();
     const controls = this.world.camera.controls;
     const pos = controls.getPosition(new THREE.Vector3());
     const target = controls.getTarget(new THREE.Vector3());
@@ -1144,6 +1267,8 @@ export class ViewerEngine {
   }
 
   dispose() {
+    this.nav?.dispose();
+    this.nav = null;
     this.cancelPick();
     this.extras?.dispose();
     this.extras = null;

@@ -9,6 +9,7 @@ import type { ToolPanel } from "../tools/tools-phone.js";
 import { shortcutHelp, type NavMode } from "../tools/shortcuts.js";
 import { formatMeasure, formatNumberTr, measureKindLabel } from "../tools/units.js";
 import { vt } from "../i18n.js";
+import { ZOOM_SENSITIVITY } from "../core/camera-math.js";
 import { NO_MOVE, WALK_SPEED, joystickToMovement } from "../tools/walk-math.js";
 
 const NAV: { mode: NavMode; label: () => string; icon: string; key: string }[] = [
@@ -84,7 +85,7 @@ export function ViewerToolsHud({
           {panel === "measure" && <MeasurePanel tools={tools} state={state} onClose={() => setPanel(null)} />}
           {panel === "visibility" && <VisibilityPanel tools={tools} state={state} onClose={() => setPanel(null)} />}
           {panel === "plan" && state.nav === "plan" && <PlanPanel tools={tools} state={state} onClose={() => setPanel(null)} />}
-          {state.helpOpen && <HelpPanel aboutText={aboutText} onClose={() => tools.setHelp(false)} />}
+          {state.helpOpen && <HelpPanel tools={tools} state={state} aboutText={aboutText} onClose={() => tools.setHelp(false)} />}
           {walking && <Joystick tools={tools} />}
         </>
       )}
@@ -306,14 +307,14 @@ function PlanPanel({ tools, state, onClose }: { tools: ViewerTools; state: Tools
   );
 }
 
-function HelpPanel({ aboutText, onClose }: { aboutText?: ReactNode; onClose(): void }) {
+function HelpPanel({ tools, state, aboutText, onClose }: { tools: ViewerTools; state: ToolsState; aboutText?: ReactNode; onClose(): void }) {
   return (
     <div className="vt-panel vt-help" role="note" aria-label={vt("help.title")}>
       <PanelHead title={vt("help.title")} onClose={onClose} />
       <table className="props-table">
         <tbody>
           {shortcutHelp().map((r) => (
-            <tr key={r.keys}>
+            <tr key={`${r.keys}-${r.text}`}>
               <td>
                 <kbd>{r.keys}</kbd>
               </td>
@@ -322,6 +323,19 @@ function HelpPanel({ aboutText, onClose }: { aboutText?: ReactNode; onClose(): v
           ))}
         </tbody>
       </table>
+      <label className="vt-speed vt-zoom-sensitivity">
+        {vt("help.zoomSensitivity")}
+        <input
+          type="range"
+          min={ZOOM_SENSITIVITY.min}
+          max={ZOOM_SENSITIVITY.max}
+          step={ZOOM_SENSITIVITY.step}
+          value={state.zoomSensitivity}
+          onChange={(e) => tools.setZoomSensitivity(Number(e.target.value))}
+          aria-label={vt("help.zoomSensitivity")}
+        />
+        <span className="mono">{formatNumberTr(state.zoomSensitivity, 2)}×</span>
+      </label>
       {aboutText && <p className="muted small">{aboutText}</p>}
     </div>
   );

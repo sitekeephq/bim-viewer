@@ -24,6 +24,19 @@ export type {
   ViewpointVisibility,
 } from "./core/types.js";
 export { rebaseViewpoint } from "./core/types.js";
+export { CameraNavigator } from "./core/camera-nav.js";
+export {
+  ZOOM,
+  ZOOM_SENSITIVITY,
+  ZOOM_SENSITIVITY_KEY,
+  choosePivot,
+  clampZoomFactor,
+  clipPlanes,
+  fitDistance,
+  pinchZoomFactor,
+  walkSpeedForModel,
+  wheelZoomFactor,
+} from "./core/camera-math.js";
 export { ExtensionHost } from "./extensions/ExtensionHost.js";
 export type {
   ViewerExtension,

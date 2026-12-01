@@ -30,6 +30,8 @@ export interface StoreyRow {
 export interface ToolsState {
   nav: NavMode;
   walkSpeed: number;
+  /** Wheel / pinch zoom sensitivity (0.25–2, default 1). */
+  zoomSensitivity: number;
   pointerLocked: boolean;
   storeys: StoreyRow[] | null;
   storeysLoading: boolean;
@@ -53,7 +55,7 @@ export interface ToolsState {
 export interface ViewerToolsOptions {
   /** Storeys from the server's element index (name + IFC elevation); null when not available. */
   serverStoreys?: (versionId: string) => Promise<StoreyInfo[] | null>;
-  /** "F" / Sığdır. */
+  /** "F" / Sığdır without a selection (with one, F frames the selection). */
   onFit?: () => void;
 }
 
@@ -124,6 +126,7 @@ export class ViewerTools implements ViewpointExtrasSource {
     return {
       nav: this.nav,
       walkSpeed: this.walk.speed,
+      zoomSensitivity: this.engine.zoomSensitivity,
       pointerLocked: this.walk.pointerLocked,
       storeys: this.storeys?.list ?? null,
       storeysLoading: this.storeysLoading,
@@ -168,6 +171,8 @@ export class ViewerTools implements ViewpointExtrasSource {
       case "nav:plan":
         return this.setNav("plan");
       case "fit":
+        // "Seçime odaklan" when something is selected, else the whole model.
+        if (this.selectionCount() > 0 && (await this.engine.focusSelection())) return;
         this.options.onFit?.();
         return;
       case "section:plane":
@@ -242,6 +247,11 @@ export class ViewerTools implements ViewpointExtrasSource {
 
   setWalkSpeed(speed: number) {
     this.walk.setSpeed(speed);
+  }
+
+  setZoomSensitivity(value: number) {
+    this.engine.setZoomSensitivity(value);
+    this.emit();
   }
 
   setJoystick(input: MoveInput) {
@@ -555,7 +565,10 @@ export class ViewerTools implements ViewpointExtrasSource {
     void this.dropIn(e.clientX, e.clientY);
   };
 
-  /** Double-click on a floor in Yörünge / Plan: start walking there at eye height. */
+  /**
+   * Double-click in Yörünge / Plan: on a floor, start walking there at eye height; on anything
+   * else (a wall, a column, a pipe) frame the element the click selected.
+   */
   private async dropIn(clientX: number, clientY: number) {
     const hit = await this.engine.fragments.raycast({
       camera: this.engine.world.camera.three,
@@ -563,7 +576,10 @@ export class ViewerTools implements ViewpointExtrasSource {
       dom: this.canvas,
     });
     if (!hit) return;
-    if (hit.normal && Math.abs(hit.normal.y) < 0.6) return; // a wall, not a floor
+    if (hit.normal && Math.abs(hit.normal.y) < 0.6) {
+      if (this.nav === "orbit") await this.engine.focusSelection();
+      return;
+    }
     await this.setNav("walk", { walkAt: new THREE.Vector3(hit.point.x, hit.point.y + EYE_HEIGHT, hit.point.z) });
   }
 
