@@ -55,4 +55,20 @@ describe("MeasureTool", () => {
     ]);
     tool.dispose();
   });
+
+  it("gives the vertex pickers the world only while their tool is on (no render per mouse move otherwise)", () => {
+    const { engine } = makeEngineStub([fakeModel({ id: "arch" })]);
+    const tool = new MeasureTool(engine);
+    const picker = (m: object) => (m as { _vertexPicker: { world: unknown } })._vertexPicker;
+    for (const m of [tool.length, tool.area, tool.angle, tool.volume]) expect(picker(m).world).toBeNull();
+    tool.setActive("length");
+    expect(picker(tool.length).world).toBe(engine.world);
+    expect(picker(tool.area).world).toBeNull();
+    tool.setActive("area");
+    expect(picker(tool.length).world).toBeNull();
+    expect(picker(tool.area).world).toBe(engine.world);
+    tool.setActive(null);
+    expect(picker(tool.area).world).toBeNull();
+    tool.dispose();
+  });
 });

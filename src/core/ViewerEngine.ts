@@ -8,6 +8,7 @@ import * as OBF from "@thatopen/components-front";
 import { LodMode } from "@thatopen/fragments";
 import * as THREE from "three";
 import { cutBaseUnderOverlaysIn } from "./overlay-groups.js";
+import { renderOnDemand } from "./render-on-demand.js";
 import { CameraNavigator } from "./camera-nav.js";
 import { clipPlanes, DEFAULT_FAR, DEFAULT_NEAR, fitDistance } from "./camera-math.js";
 import { indexModel, type ElementRecord } from "./element-index.js";
@@ -104,6 +105,8 @@ export class ViewerEngine {
   private readonly approxListeners = new Set<() => void>();
   /** Sections and measurements saved with viewpoints; set by the viewer tools. */
   extras: ViewpointExtrasSource | null = null;
+  /** Drawing on demand (render-on-demand.ts); null with renderOnDemand: false. */
+  private onDemand: { invalidate(): void; dispose(): void } | null = null;
 
   private constructor(
     private readonly container: HTMLElement,
@@ -194,6 +197,8 @@ export class ViewerEngine {
   private async init() {
     // The worker is copied next to the app (scripts/copy-worker.mjs) so it works offline.
     this.fragments.init(this.options.workerUrl ?? "/fragments-worker.mjs");
+    this.setupRenderOnDemand();
+    this.watchFrameLoop();
     this.configureZoom();
     this.createNavigator();
     this.world.camera.controls.addEventListener("rest", () => this.fragments.core.update(true));
@@ -210,6 +215,8 @@ export class ViewerEngine {
     });
     this.fragments.list.onItemSet.add(({ value: model }) => {
       model.useCamera(this.world.camera.three);
+      // Tiles arrive from the worker after the update that asked for them.
+      model.onViewUpdated.add(() => this.requestRender());
       this.world.scene.three.add(model.object);
       this.fragments.core.update(true);
     });
@@ -239,6 +246,98 @@ export class ViewerEngine {
       this.selectionCenter = null;
       this.onSelect(null);
     });
+  }
+
+  /**
+   * Draws only when something changed (a dense model kept the GPU busy on every frame and made orbiting
+   * stutter). Fragments updates (they end every change of colour, visibility or tiles) and input on the
+   * canvas draw for a short while besides what the frame stamp sees.
+   */
+  private setupRenderOnDemand() {
+    if (this.options.renderOnDemand === false) return;
+    const onDemand = renderOnDemand({
+      renderer: this.world.renderer! as unknown as Parameters<typeof renderOnDemand>[0]["renderer"],
+      scene: () => this.world.scene.three,
+      camera: () => this.world.camera.three,
+    });
+    const core = this.fragments.core;
+    const update = core.update.bind(core);
+    // Forced updates follow a change (colour, visibility, a model in or out). Fragments also calls the
+    // plain update itself on a timer while idle; the camera's own updates are in the frame stamp.
+    core.update = (force?: boolean) => {
+      if (force) this.requestRender();
+      return update(force);
+    };
+    const input = ["pointerdown", "pointerup", "wheel", "keydown", "keyup", "dblclick"] as const;
+    const invalidate = () => this.requestRender();
+    for (const type of input) this.container.addEventListener(type, invalidate, { capture: true, passive: true });
+    this.onDemand = {
+      invalidate: onDemand.invalidate,
+      dispose: () => {
+        for (const type of input) this.container.removeEventListener(type, invalidate, { capture: true });
+        onDemand.dispose();
+      },
+    };
+  }
+
+  private pausedState = false;
+  /** Frames the components loop ran (counted by watchFrameLoop), to tell whether it still runs. */
+  private frameTicks = 0;
+  private loopWatched = false;
+
+  /** True while the viewer is paused (setPaused): no frames, no shortcuts. */
+  get paused(): boolean {
+    return this.pausedState;
+  }
+
+  /** Counts the frames of That Open's loop (Components.update reschedules itself through `this.update`). */
+  private watchFrameLoop() {
+    if (this.loopWatched) return;
+    this.loopWatched = true;
+    const components = this.components as unknown as { enabled: boolean; update: () => void };
+    const update = components.update;
+    components.update = () => {
+      if (components.enabled) this.frameTicks++;
+      update();
+    };
+  }
+
+  /**
+   * Pauses the viewer while its page keeps it hidden (another tab in front): no animation frames, so no
+   * rendering, no camera updates and no GPU work; the model, the camera and the selection stay as they are.
+   * Resuming draws at once.
+   */
+  setPaused(paused: boolean): void {
+    if (paused === !!this.pausedState) return;
+    this.pausedState = paused;
+    this.watchFrameLoop();
+    const components = this.components as unknown as { enabled: boolean; update: () => void };
+    // A disabled Components.update returns without asking for the next frame: the loop stops.
+    components.enabled = !paused;
+    if (paused) return;
+    this.requestRender();
+    // Restarted only when it stopped: a loop still running ticks first in the next frame.
+    const seen = this.frameTicks;
+    requestAnimationFrame(() => {
+      if (this.frameTicks === seen && components.enabled) components.update();
+    });
+  }
+
+  /** Triangles of the loaded models as drawn now (all tiles), e.g. to decide whether a hidden viewer is kept. */
+  triangleCount(): number {
+    let n = 0;
+    for (const model of this.fragments.list.values()) {
+      model.object.traverse((o) => {
+        const g = (o as THREE.Mesh).isMesh ? (o as THREE.Mesh).geometry : null;
+        if (g) n += Math.floor((g.index?.count ?? g.attributes.position?.count ?? 0) / 3);
+      });
+    }
+    return n;
+  }
+
+  /** Draws the next frames (render on demand), for changes the frame stamp cannot see. */
+  requestRender(): void {
+    this.onDemand?.invalidate();
   }
 
   get loadedIds(): string[] {
@@ -1322,6 +1421,8 @@ export class ViewerEngine {
   }
 
   dispose() {
+    this.onDemand?.dispose();
+    this.onDemand = null;
     this.nav?.dispose();
     this.nav = null;
     this.cancelPick();

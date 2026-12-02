@@ -48,8 +48,16 @@ export function dataSet<T>() {
 }
 
 export function fakeMeasurement() {
+  // Like components-front: setting the measurement's world hands it to its vertex picker.
+  const picker = { world: null as unknown };
   return {
-    world: null as unknown,
+    _vertexPicker: picker,
+    get world() {
+      return picker.world;
+    },
+    set world(w: unknown) {
+      picker.world = w;
+    },
     color: new THREE.Color("#d97706"),
     rounding: 2,
     pickMode: 0,
