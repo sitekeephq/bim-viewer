@@ -648,6 +648,8 @@ export class ViewerTools implements ViewpointExtrasSource {
 
   private onKeyDown = (e: KeyboardEvent) => {
     if (isTypingTarget(e.target) || e.repeat) return;
+    // Not while the viewer is paused behind another tab of its page.
+    if (this.engine.paused) return;
     // Only when the viewer page is in front (no dialog open).
     if (document.querySelector("[role='dialog']")) return;
     if (e.key === "Enter" && this.measure.active === "area") {

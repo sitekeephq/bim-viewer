@@ -75,6 +75,8 @@ export interface ViewerEngineOptions {
   showVendorLogo?: boolean;
   /** Zoom towards the cursor and through the orbit point (default true; see ViewerEngine.configureZoom). */
   zoomToCursor?: boolean;
+  /** Draw a frame only when something changed (default true); false draws every animation frame. */
+  renderOnDemand?: boolean;
 }
 
 /** Stage of ViewerEngine.load: downloading the file, reading it, drawing it, done. */

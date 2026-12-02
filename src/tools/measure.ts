@@ -24,6 +24,17 @@ type AnyMeasurement = OBF.LengthMeasurement | OBF.AreaMeasurement | OBF.AngleMea
 export const MIN_LENGTH = 1e-3;
 export const MIN_AREA = 1e-6;
 
+/**
+ * A measurement's vertex picker listens to pointermove from the moment it has a world and then renders the
+ * whole scene on every move, also while its tool is off (components-front 3.4). With four measurements that
+ * was four extra full renders per mouse move: on a dense model (a converted Revit model with 11 M
+ * triangles) hovering and orbiting dropped to 15-20 fps. The picker gets the world only while its tool is on.
+ */
+function trackCursor(m: AnyMeasurement, world: OBC.World | null) {
+  const picker = (m as unknown as { _vertexPicker?: { world: OBC.World | null } })._vertexPicker;
+  if (picker && picker.world !== world) picker.world = world;
+}
+
 const v3 = (v: Vec3) => new THREE.Vector3(v[0], v[1], v[2]);
 const arr = (v: THREE.Vector3): Vec3 => [v.x, v.y, v.z];
 
@@ -57,6 +68,7 @@ export class MeasureTool {
       // would be lighter but places a point at the last stop when one clicks right after moving.)
       m.pickMode = OBF.MeasurementPickMode.MOUSE_MOVE;
       m.enabled = false;
+      trackCursor(m, null);
       m.list.onItemAdded.add(this.changed);
       m.list.onItemDeleted.add(this.changed);
       m.list.onCleared.add(this.changed);
@@ -92,7 +104,10 @@ export class MeasureTool {
       ["angle", this.angle],
     ] as const) {
       if (m.enabled && k !== kind) m.cancelCreation();
+      // The picker needs the world before it is enabled (enabling picks at once).
+      if (k === kind) trackCursor(m, this.engine.world);
       m.enabled = k === kind;
+      if (k !== kind) trackCursor(m, null);
     }
     this.active = kind;
     this.onChange();
@@ -238,6 +253,7 @@ export class MeasureTool {
         m.list.onItemDeleted.remove(this.changed);
         m.list.onCleared.remove(this.changed);
         m.enabled = false;
+        trackCursor(m, null);
       }
       this.length.list.onItemAdded.remove(this.dropEmptyLength);
       this.area.list.onItemAdded.remove(this.dropEmptyArea);

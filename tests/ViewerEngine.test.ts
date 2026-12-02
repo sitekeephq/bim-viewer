@@ -328,3 +328,48 @@ describe("ViewerEngine model tree and search support", () => {
     expect(await engine.showItems([], { mode: "isolate" })).toBe(0);
   });
 });
+
+describe("ViewerEngine pause and size", () => {
+  it("stops the frame loop while paused and restarts it once on resume", () => {
+    const { engine } = makeEngineStub([]);
+    let ticks = 0;
+    const frames: (() => void)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (fn: () => void) => frames.push(fn));
+    // Like OBC.Components.update: runs while enabled and reschedules itself through `this.update`.
+    const components = {
+      enabled: true,
+      update: () => {
+        if (!components.enabled) return;
+        ticks++;
+        requestAnimationFrame(components.update);
+      },
+    };
+    Object.assign(engine, { components });
+    const runFrame = () => frames.shift()?.();
+    components.update();
+    engine.setPaused(true);
+    expect(engine.paused).toBe(true);
+    runFrame();
+    expect(frames).toHaveLength(0);
+    const paused = ticks;
+    engine.setPaused(false);
+    expect(frames).toHaveLength(1);
+    runFrame();
+    expect(ticks).toBe(paused + 1);
+    expect(frames).toHaveLength(1);
+    // Paused and resumed before the loop noticed: the loop goes on, the kick does nothing; still one loop.
+    engine.setPaused(true);
+    engine.setPaused(false);
+    expect(frames).toHaveLength(2);
+    runFrame();
+    runFrame();
+    expect(frames).toHaveLength(1);
+  });
+
+  it("counts the drawn triangles of the loaded models", () => {
+    const model = fakeModel({ id: "arch" });
+    model.object.add(new THREE.Mesh(new THREE.BoxGeometry()));
+    const { engine } = makeEngineStub([model]);
+    expect(engine.triangleCount()).toBe(12);
+  });
+});

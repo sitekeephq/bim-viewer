@@ -19,6 +19,9 @@ type Vec3 = [number, number, number];
 
 interface PlaygroundProbe {
   load(set: keyof typeof MODEL_SETS): Promise<string[]>;
+  /** Loads any .frag the way SiteKeep does (load with progress, fit); progress lands in `progress`. */
+  loadUrl(id: string, url: string): Promise<string[]>;
+  progress: { t: number; stage: string; percent: number }[];
   screenOf(modelId: string, ifcPoint: Vec3): Promise<{ x: number; y: number } | null>;
   pixel(x: number, y: number): Promise<[number, number, number, number]>;
   extensionLog: string[];
@@ -81,12 +84,21 @@ function nextFrames(n = 2): Promise<void> {
 }
 
 function probe(engine: ViewerEngine, onLoaded: (ids: string[]) => void): PlaygroundProbe {
+  const progress: PlaygroundProbe["progress"] = [];
   const canvas = () => engine.world.renderer!.three.domElement;
   return {
     async load(set) {
       const ids = await loadSet(engine, set);
       onLoaded(ids);
       return ids;
+    },
+    progress,
+    async loadUrl(id, url) {
+      await engine.load(id, url, (_pct, p) => progress.push({ t: performance.now(), stage: p.stage, percent: p.percent }));
+      await engine.align(id);
+      onLoaded(engine.loadedIds);
+      await engine.fit();
+      return engine.loadedIds;
     },
     async screenOf(modelId, ifcPoint) {
       const p = await engine.ifcToScene(ifcPoint, modelId);

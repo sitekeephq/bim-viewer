@@ -109,6 +109,22 @@ them translucent sand (`APPROX_COLOR`) with a legend over the canvas, "Gizle" hi
 them hidden). A selected marked element has `selected.approximate`, and `PropertiesPanel` shows
 "Geometri: yaklaşık (kayıt kutusu)". Marks set before a model is loaded apply once it is.
 
+### Rendering and pausing
+
+From 0.12.0 the viewer draws a frame only when something changed: the camera, the canvas size, the
+clipping planes, anything in the scene (moved, shown, hidden, new geometry or material), a Fragments
+update, input on the canvas, or a tool calling `renderer.update()` itself (`src/core/render-on-demand.ts`).
+Before, every animation frame drew the whole scene, and the measurement tools' vertex pickers drew it
+again on every mouse move even with no measurement tool on; a converted Revit model of 11 M triangles then
+kept the GPU busy all the time and orbiting ran at about 20 fps (now about 57 on the same machine).
+`ViewerEngine.create(container, { renderOnDemand: false })` draws every frame as before;
+`engine.requestRender()` asks for frames after a change the viewer cannot see (a shader uniform).
+
+A host that keeps the viewer mounted but hidden (another tab in front) pauses it:
+`engine.setPaused(true)` stops the frame loop (no rendering, no camera updates, no shortcuts) and keeps
+the model, camera and selection; `engine.setPaused(false)` draws again at once. `engine.triangleCount()`
+gives the triangles of the loaded models, e.g. to decide whether a hidden viewer is worth keeping.
+
 ### Language
 
 The tool rail, panels, hints, shortcut help, view cube, phone menu, properties panel, load errors and
