@@ -24,6 +24,11 @@ export interface SelectedItem {
   storey: string | null;
   /** Attribute groups for the properties panel: group name → [label, value][] */
   groups: { name: string; rows: [string, string][] }[];
+  /**
+   * Why the element is drawn only approximately (reason code the host gave with `setApproximate`, e.g. "box");
+   * null or missing: drawn with its own shape, or not known.
+   */
+  approximate?: string | null;
 }
 
 type World = OBC.SimpleWorld<OBC.SimpleScene, OBC.OrthoPerspectiveCamera, OBC.SimpleRenderer>;
@@ -94,6 +99,9 @@ export class ViewerEngine {
   private readonly indexCache = new Map<string, Promise<ElementRecord[]>>();
   private pickHandler: ((e: MouseEvent) => void) | null = null;
   onSelect: (item: SelectedItem | null) => void = () => undefined;
+  /** Approximate elements of converted models by model id: GlobalId → reason code (setApproximate). */
+  private readonly approx = new Map<string, Record<string, string>>();
+  private readonly approxListeners = new Set<() => void>();
   /** Sections and measurements saved with viewpoints; set by the viewer tools. */
   extras: ViewpointExtrasSource | null = null;
 
@@ -293,6 +301,8 @@ export class ViewerEngine {
     const loaded = this.fragments.list.get(modelId);
     if (loaded) await loaded.setLodMode(LodMode.ALL_GEOMETRY);
     this.placeGrid();
+    // Marks the host gave before the model was there apply now.
+    if (this.approx.has(modelId)) for (const fn of this.approxListeners) fn();
     report("drawing", LOAD_SHARE.read);
     // load() resolves here, so the host can fit the camera while the pieces arrive; the drawing
     // goes on and is reported until the worker has sent every piece the camera sees (a forced
@@ -327,6 +337,7 @@ export class ViewerEngine {
     if (!this.aligned.size) this.baseOffset = null;
     this.placeGrid();
     this.fragments.core.update(true);
+    if (this.approx.has(modelId)) for (const fn of this.approxListeners) fn();
   }
 
   /**
@@ -500,7 +511,51 @@ export class ViewerEngine {
       name: valueOf(data?.Name),
       storey: storeyOf(data ?? {}),
       groups: toGroups(data ?? {}),
+      approximate: this.approximateReason(modelId, globalId ?? null),
     });
+  }
+
+  // ------------------------------------------------------------------ approximate geometry
+
+  /**
+   * Marks the elements of a model that its converter drew only approximately (a Revit model converted to IFC:
+   * bounding boxes, beams with a rectangle for their section), GlobalId → reason code ("box", "beam_box",
+   * "beam_section", "wall_extent"; others read as "not read exactly"). Null or empty clears the model. The viewer
+   * tools then offer "Yaklaşık geometri: Göster / Vurgula / Gizle" and the properties panel names the reason.
+   */
+  setApproximate(modelId: string, elements: Record<string, string> | null): void {
+    if (elements && Object.keys(elements).length) this.approx.set(modelId, elements);
+    else if (!this.approx.delete(modelId)) return;
+    for (const fn of this.approxListeners) fn();
+  }
+
+  /** Called when the approximate elements change (the viewer tools apply their mode again). */
+  onApproximateChange(fn: () => void): () => void {
+    this.approxListeners.add(fn);
+    return () => this.approxListeners.delete(fn);
+  }
+
+  /** Reason code of an element, null when it is drawn with its own shape (or nothing is known). */
+  approximateReason(modelId: string, globalId: string | null): string | null {
+    return (globalId && this.approx.get(modelId)?.[globalId]) || null;
+  }
+
+  /** Approximate elements of the loaded models. */
+  approximateCount(): number {
+    let n = 0;
+    for (const id of this.fragments.list.keys()) n += Object.keys(this.approx.get(id) ?? {}).length;
+    return n;
+  }
+
+  /** The approximate elements of the loaded models as local ids (for hiding or colouring them). */
+  async approximateItems(): Promise<OBC.ModelIdMap> {
+    const out: OBC.ModelIdMap = {};
+    for (const [modelId, model] of this.fragments.list) {
+      const guids = Object.keys(this.approx.get(modelId) ?? {});
+      const ids = await localIds(model, guids);
+      if (ids.length) out[modelId] = new Set(ids);
+    }
+    return out;
   }
 
   /** Current camera, loaded models and selection as an issue viewpoint (with a snapshot). */

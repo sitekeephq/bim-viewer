@@ -4,7 +4,7 @@
  */
 import { useEffect, useState } from "react";
 import type { SelectedItem } from "../core/ViewerEngine.js";
-import { vt } from "../i18n.js";
+import { approxReasonLabel, vt } from "../i18n.js";
 
 /** Generic fallback; hosts can inject localized IFC labels. */
 export function defaultClassLabel(category: string): string {
@@ -88,6 +88,14 @@ export function PropertiesPanel({
           <dt>{vt("props.storey")}</dt>
           <dd>{selected.storey ?? <span className="muted">—</span>}</dd>
         </div>
+        {selected.approximate && (
+          <div data-testid="props-approximate">
+            <dt>{vt("props.geometry")}</dt>
+            <dd className="vt-props-approx" title={vt("approx.hint")}>
+              <span className="vt-approx-swatch" aria-hidden="true" /> {vt("props.geometryApprox", { reason: approxReasonLabel(selected.approximate) })}
+            </dd>
+          </div>
+        )}
         {selected.globalId && (
           <div>
             <dt>GlobalId</dt>

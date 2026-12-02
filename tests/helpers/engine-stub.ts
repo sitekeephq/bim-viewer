@@ -258,6 +258,8 @@ export function makeEngineStub(models: ReturnType<typeof fakeModel>[] = []) {
     baseOffset: null,
     aligned: new Set<string>(),
     indexCache: new Map(),
+    approx: new Map(),
+    approxListeners: new Set(),
     extras: null,
     onSelect: () => undefined,
   });
