@@ -1,5 +1,5 @@
-export { ViewerTools } from "./tools.js";
-export type { StoreyRow, ToolsState, ViewerToolsOptions } from "./tools.js";
+export { APPROX_COLOR, APPROX_MODES, APPROX_OPACITY, ViewerTools } from "./tools.js";
+export type { ApproxMode, StoreyRow, ToolsState, ViewerToolsOptions } from "./tools.js";
 export { MeasureTool } from "./measure.js";
 export type { MeasureEntry } from "./measure.js";
 export { SectionTool } from "./sections.js";

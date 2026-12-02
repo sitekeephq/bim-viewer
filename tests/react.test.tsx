@@ -29,6 +29,8 @@ const idleState: ToolsState = {
   xray: false,
   hasSelection: false,
   hidden: false,
+  approxMode: "show",
+  approxCount: 0,
   helpOpen: false,
   hint: null,
 };

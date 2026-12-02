@@ -93,6 +93,22 @@ const viewerTools = useViewerTools(engine, {
 />;
 ```
 
+### Approximate geometry
+
+From 0.11.0 a host can mark the elements a converter drew only approximately (SiteKeep: Revit models converted to
+IFC, where some elements are their bounding box or a beam with a rectangle for its section):
+
+```ts
+engine.setApproximate(modelId, { [globalId]: "box", [otherId]: "beam_section" }); // null clears the model
+```
+
+Reason codes with their own text: `box`, `beam_box`, `beam_section`, `wall_extent` (others read as "not read
+exactly"; `approxReasonLabel(code)`). The visibility panel then shows "Yaklaşık geometri: Göster / Vurgula / Gizle"
+(`tools.setApproxMode("show" | "highlight" | "hide")`, `state.approxMode`, `state.approxCount`): "Vurgula" colours
+them translucent sand (`APPROX_COLOR`) with a legend over the canvas, "Gizle" hides them ("Tümünü Göster" keeps
+them hidden). A selected marked element has `selected.approximate`, and `PropertiesPanel` shows
+"Geometri: yaklaşık (kayıt kutusu)". Marks set before a model is loaded apply once it is.
+
 ### Language
 
 The tool rail, panels, hints, shortcut help, view cube, phone menu, properties panel, load errors and

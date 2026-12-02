@@ -95,6 +95,22 @@
   --mark-from: #ffffff; --mark-to: #cde1ff; filter: drop-shadow(0 0 1.5px rgba(2, 30, 69, 0.55));
 }
 
+/* Approximate geometry of converted models: switch in the visibility panel, legend of "Vurgula". The swatch is
+   hatched so it reads as "not the real shape" next to the translucent colour in the model (APPROX_COLOR). */
+.vt-approx { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+.vt-approx-title { display: flex; align-items: center; gap: 6px; font-weight: 600; margin-bottom: 4px; }
+.vt-approx-seg { flex-direction: row; border-bottom: 0; margin: 0; padding: 0; }
+.vt-approx-seg > button { flex: 1; font-size: 12px; border-color: var(--border); }
+.vt-approx-swatch {
+  display: inline-block; flex-shrink: 0; width: 14px; height: 14px; border-radius: 3px; border: 1px solid #8a7550;
+  background: repeating-linear-gradient(135deg, rgba(194, 168, 120, 0.85) 0 3px, rgba(194, 168, 120, 0.3) 3px 6px);
+}
+.vt-approx-legend {
+  position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 6px;
+  padding: 4px 10px; border-radius: var(--radius); background: #fff; color: #172033; box-shadow: var(--shadow); font-size: 12px; white-space: nowrap;
+}
+.vt-props-approx { color: #8a5a00; }
+
 /* Properties panel additions. */
 .vt-props-head { display: grid; gap: 4px; margin: 8px 0 4px; padding: 8px; border-radius: 8px; background: var(--surface-2); }
 .vt-props-head > div { display: grid; grid-template-columns: 84px 1fr; gap: 6px; align-items: baseline; }

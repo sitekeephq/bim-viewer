@@ -31,6 +31,8 @@ const state: ToolsState = {
   xray: false,
   hasSelection: true,
   hidden: false,
+  approxMode: "show",
+  approxCount: 0,
   helpOpen: false,
   hint: null,
 };
