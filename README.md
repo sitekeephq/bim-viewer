@@ -25,6 +25,19 @@ Copy the fragments worker to the host's public directory:
 node node_modules/@sitekeephq/bim-viewer/scripts/copy-assets.mjs public
 ```
 
+## Upgrading to 0.13.0
+
+Use `@thatopen/components` 3.6.1 with `@thatopen/components-front` and
+`@thatopen/fragments` 3.6.2. The tested converter uses web-ifc 0.0.78 and
+the renderer uses Three.js 0.186.1. Deploy the matching worker with the
+viewer and invalidate any cached copy of `fragments-worker.mjs`.
+
+Upgrade readers before switching IFC conversion to Fragments 3.6.2. The
+browser tests cover a cached 3.4.8 wall and newly converted fixtures.
+For unreadable older fragments, regenerate from the original IFC.
+The default renderer remains WebGL. No WebGPU or scan format change is
+required for this upgrade.
+
 ## React
 
 ```tsx

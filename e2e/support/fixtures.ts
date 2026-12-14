@@ -85,6 +85,8 @@ export async function lookAtWall(page: Page) {
     const e = (await viewer.ifcToScene(eye, "wall"))!;
     const t = (await viewer.ifcToScene(target, "wall"))!;
     await viewer.world.camera.controls.setLookAt(e.x, e.y, e.z, t.x, t.y, t.z, false);
+    // setLookAt(false) updates the controls immediately, but the camera only on the next update.
+    viewer.world.camera.controls.update(0);
     viewer.fragments.core.update(true);
   }, WALL_VIEW);
 }
@@ -130,7 +132,11 @@ export function sectionStats(page: Page): Promise<SectionStats> {
         const geometry = object.geometry as import("three").BufferGeometry & { instanceCount?: number };
         if (object.isLineSegments2) {
           const start = geometry.attributes.instanceStart;
-          if (start) stats.lines.push({ instances: geometry.instanceCount!, capacity: start.count });
+          // ClipEdges 3.6 leaves instanceStart unallocated on a plane that misses the model.
+          // Count a completed empty cut, but never treat an uninitialized mesh as complete.
+          if (start || geometry.instanceCount === 0) {
+            stats.lines.push({ instances: geometry.instanceCount!, capacity: start?.count ?? 0 });
+          }
         } else if (object.isMesh && geometry.index) {
           stats.fills.push({ positions: geometry.attributes.position!.count, indices: geometry.index.count });
         }

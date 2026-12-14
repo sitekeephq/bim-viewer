@@ -28,3 +28,14 @@ test("the loaded wall is actually drawn on the canvas", async ({ page }) => {
   await expect.poll(async () => isBackground(await pixel(page, face))).toBe(false);
   expect(isBackground(await pixel(page, { x: 3, y: 3 }))).toBe(true);
 });
+
+test("a cached 3.4.8 fragment still renders after the engine upgrade", async ({ page }) => {
+  // Keep this file outside the generated fixtures: production caches outlive converter upgrades.
+  await page.route("**/models/sample-wall.frag", (route) =>
+    route.fulfill({ path: "e2e/fixtures/legacy/wall-3.4.8.frag", contentType: "application/octet-stream" }),
+  );
+  await openViewer(page);
+  await loadModels(page, "Duvar Modeli", "wall");
+  const face = await screenOf(page, "wall", WALL.faceCenter);
+  await expect.poll(async () => isBackground(await pixel(page, face))).toBe(false);
+});
