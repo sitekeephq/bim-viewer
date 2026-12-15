@@ -11,6 +11,7 @@ import { cutBaseUnderOverlaysIn } from "./overlay-groups.js";
 import { renderOnDemand } from "./render-on-demand.js";
 import { CameraNavigator } from "./camera-nav.js";
 import { clipPlanes, DEFAULT_FAR, DEFAULT_NEAR, fitDistance } from "./camera-math.js";
+import { robustFitBox, type Box } from "./fit-box.js";
 import { indexModel, type ElementRecord } from "./element-index.js";
 import { sortStoreys } from "../tools/storeys.js";
 import { rebaseViewpoint, type IssueViewpoint, type LoadProgress, type LoadStage, type Vec3, type ViewerEngineOptions, type ViewpointMeasurement, type ViewpointSections, type ViewpointVisibility, type ViewRule } from "./types.js";
@@ -499,7 +500,38 @@ export class ViewerEngine {
     if (!this.fragments.list.size) return;
     const box = this.sceneBox;
     if (!box || box.isEmpty()) return this.world.camera.fitToItems();
-    await this.frameBox(box, 1.1);
+    await this.frameBox((await this.fitBox()) ?? box, 1.1);
+  }
+
+  /**
+   * What Fit frames: the loaded geometry without far-off outliers (fit-box.ts). The union of the
+   * model boxes is inflated by stray elements (e.g. at the origin of a georeferenced model) or by a
+   * model that alignment left far from the others, so Fit shrank everything to a dot. Uses the
+   * per-element boxes (world space); a model that does not answer in time counts with its own box.
+   */
+  private async fitBox(): Promise<THREE.Box3 | null> {
+    const boxes: Box[] = [];
+    await Promise.all(
+      [...this.fragments.list.values()].map(async (model) => {
+        const own = (b: THREE.Box3): Box => ({ min: b.min.toArray(), max: b.max.toArray() });
+        let items: THREE.Box3[] | undefined;
+        try {
+          const fetched = model.getBoxes?.();
+          if (fetched) {
+            await settleWithin(
+              fetched.then((r) => (items = r)),
+              FIT_BOXES_WAIT_MS,
+            );
+          }
+        } catch {
+          items = undefined;
+        }
+        if (items?.length) for (const b of items) boxes.push(own(b));
+        else boxes.push(own(model.box));
+      }),
+    );
+    const fit = robustFitBox(boxes);
+    return fit ? new THREE.Box3(new THREE.Vector3(...fit.min), new THREE.Vector3(...fit.max)) : null;
   }
 
   /**
@@ -1608,6 +1640,9 @@ export async function readBody(res: Response, onBytes: (loaded: number, total: n
 }
 
 /** Waits for a promise, at most `ms`; a rejection counts as settled. */
+/** Most Fit waits for the per-element boxes of one model before it uses the model box. */
+const FIT_BOXES_WAIT_MS = 4000;
+
 async function settleWithin(p: Promise<unknown> | unknown, ms: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
