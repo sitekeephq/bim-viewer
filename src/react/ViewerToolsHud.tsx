@@ -276,7 +276,70 @@ function VisibilityPanel({ tools, state, onClose }: { tools: ViewerTools; state:
         </button>
       </div>
       {!state.hasSelection && <p className="muted small">{vt("visibility.needSelection")}</p>}
+      {state.revitViews.length > 0 && <RevitViewsPicker tools={tools} state={state} />}
       {state.approxCount > 0 && <ApproxSwitch tools={tools} state={state} />}
+    </div>
+  );
+}
+
+/**
+ * "Revit görünümleri": the 3D views of each loaded Revit model (published ones first), and "Tüm elemanlar". Only
+ * when a loaded model has them (ViewerEngine.setRevitViews).
+ */
+export function RevitViewsPicker({ tools, state }: { tools: ViewerTools; state: ToolsState }) {
+  const several = state.revitViews.length > 1;
+  return (
+    <div className="vt-approx vt-revit" data-testid="revit-views">
+      <div className="small vt-approx-title">{vt("revit.title")}</div>
+      {state.revitViews.map((row) => {
+        const published = row.views.filter((v) => v.published);
+        const other = row.views.filter((v) => !v.published);
+        const name = (v: (typeof row.views)[number]) =>
+          `${v.name}${v.default ? ` (${vt("revit.default")})` : ""}${v.starting && !v.default ? ` (${vt("revit.starting")})` : ""}`;
+        const active = row.views.find((v) => v.id === row.active) ?? null;
+        const label = several && row.label ? row.label : vt("revit.title");
+        return (
+          <label key={row.modelId} className="vt-revit-row small">
+            {several && row.label && <span className="vt-revit-model">{row.label}</span>}
+            <select
+              aria-label={label}
+              value={row.active === null ? "" : String(row.active)}
+              onChange={(e) => void tools.selectRevitView(row.modelId, e.target.value === "" ? null : Number(e.target.value))}
+            >
+              {published.length > 0 && (
+                <optgroup label={vt("revit.published")}>
+                  {published.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {name(v)}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {other.length > 0 &&
+                (published.length > 0 ? (
+                  <optgroup label={vt("revit.other")}>
+                    {other.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {name(v)}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : (
+                  other.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {name(v)}
+                    </option>
+                  ))
+                ))}
+              <option value="">{vt("revit.all")}</option>
+            </select>
+            <span className="muted small">{active ? vt("revit.hiddenCount", { n: active.hiddenCount }) : vt("revit.allHint")}</span>
+          </label>
+        );
+      })}
+      <p className="muted small" title={vt("revit.notApplied")}>
+        {vt("revit.hint")}
+      </p>
     </div>
   );
 }

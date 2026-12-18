@@ -268,6 +268,11 @@ export function makeEngineStub(models: ReturnType<typeof fakeModel>[] = []) {
     indexCache: new Map(),
     approx: new Map(),
     approxListeners: new Set(),
+    revit: new Map(),
+    revitActive: new Map(),
+    revitHidden: new Map(),
+    revitListeners: new Set(),
+    revitRun: Promise.resolve(),
     extras: null,
     onSelect: () => undefined,
   });
