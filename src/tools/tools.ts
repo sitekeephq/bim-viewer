@@ -9,6 +9,7 @@ import CameraControls from "camera-controls";
 import * as THREE from "three";
 import type { ViewpointMeasurement, ViewpointSections } from "../core/types.js";
 import type { ViewerEngine, ViewpointExtrasSource } from "../core/ViewerEngine.js";
+import type { RevitViewsRow } from "../core/revit-views.js";
 import { MeasureTool, type MeasureEntry } from "./measure.js";
 import { SectionTool, type EdgeMode, type SectionPlaneInfo } from "./sections.js";
 import { isTypingTarget, shortcutCommand, type MeasureTool as MeasureKindTool, type NavMode, type ToolCommand } from "./shortcuts.js";
@@ -50,6 +51,8 @@ export interface ToolsState {
   /** Approximate geometry of converted models (ViewerEngine.setApproximate): how it is shown and how many. */
   approxMode: ApproxMode;
   approxCount: number;
+  /** Revit views of the loaded models that have them (ViewerEngine.setRevitViews): the picker's rows. */
+  revitViews: RevitViewsRow[];
   helpOpen: boolean;
   /** Short status line ("Bir yüze çift tıklayın"…), null when idle. */
   hint: string | null;
@@ -91,6 +94,7 @@ export class ViewerTools implements ViewpointExtrasSource {
   private approxHidden: OBC.ModelIdMap | null = null;
   private approxRun: Promise<void> = Promise.resolve();
   private readonly offApprox: () => void;
+  private readonly offRevit: () => void;
   private helpOpen = false;
   private hint: string | null = null;
   private down: { x: number; y: number; type: string } | null = null;
@@ -116,6 +120,11 @@ export class ViewerTools implements ViewpointExtrasSource {
     engine.highlighter.events.select!.onHighlight.add(this.onSelection);
     engine.highlighter.events.select!.onClear.add(this.onSelection);
     this.offApprox = engine.onApproximateChange(() => void this.applyApprox());
+    // Another Revit view shows again what it hid: approximate elements hidden by their own switch stay hidden.
+    this.offRevit = engine.onRevitViewsChange(() => {
+      if (this.approxMode === "hide" && this.approxHidden) void this.applyApprox();
+      else this.emit();
+    });
     this.snapshot = this.buildState();
   }
 
@@ -162,6 +171,7 @@ export class ViewerTools implements ViewpointExtrasSource {
       hidden: this.hidden,
       approxMode: this.approxMode,
       approxCount: this.approxCount,
+      revitViews: this.engine.revitViews(),
       helpOpen: this.helpOpen,
       hint: this.hint,
     };
@@ -466,8 +476,10 @@ export class ViewerTools implements ViewpointExtrasSource {
   async showAll() {
     if (this.engine.fragments.list.size) await this.engine.components.get(OBC.Hider).set(true);
     this.hidden = false;
-    // "Tümünü göster" shows what the person hid; approximate elements hidden with their own switch stay hidden.
+    // "Tümünü göster" shows what the person hid; approximate elements hidden with their own switch, and what the
+    // Revit view shown hides, stay hidden.
     this.approxHidden = null;
+    await this.engine.reapplyRevitViews();
     if (this.approxMode === "hide") await this.applyApprox();
     this.engine.fragments.core.update(true);
     this.emit();
@@ -494,7 +506,11 @@ export class ViewerTools implements ViewpointExtrasSource {
     const hider = this.engine.components.get(OBC.Hider);
     if (this.approxHidden) {
       const shown = Object.fromEntries(Object.entries(this.approxHidden).filter(([id]) => this.engine.fragments.list.has(id)));
-      if (Object.keys(shown).length) await hider.set(true, shown);
+      if (Object.keys(shown).length) {
+        await hider.set(true, shown);
+        // Elements both switches hid stay hidden by the Revit view.
+        await this.engine.reapplyRevitViews();
+      }
       this.approxHidden = null;
     }
     this.approxCount = this.engine.approximateCount();
@@ -511,6 +527,13 @@ export class ViewerTools implements ViewpointExtrasSource {
     }
     this.engine.fragments.core.update(true);
     this.emit();
+  }
+
+  // ---- Revit views
+
+  /** Shows a model as its Revit view shows it (null: "All elements") and moves the camera to the view's. */
+  async selectRevitView(modelId: string, viewId: number | null) {
+    await this.engine.setRevitView(modelId, viewId, { camera: viewId !== null });
   }
 
   async setXray(on: boolean) {
@@ -671,6 +694,7 @@ export class ViewerTools implements ViewpointExtrasSource {
     if (this.disposed) return;
     this.disposed = true;
     this.offApprox();
+    this.offRevit();
     this.walk.dispose();
     this.listeners.clear();
     const canvas = this.engine.world.renderer?.three.domElement;

@@ -61,3 +61,5 @@ export {
 } from "./core/element-index.js";
 export type { ElementRecord, FilterOp, PropertyFilter, TreeKind, TreeNode } from "./core/element-index.js";
 export { VIEW_PARAM, viewIdFromUrl, withViewId } from "./core/view-link.js";
+export { lookTarget, parseRevitViews, revitViewItems, sceneDirection } from "./core/revit-views.js";
+export type { RevitVec3, RevitView, RevitViewCamera, RevitViewItem, RevitViews, RevitViewsRow } from "./core/revit-views.js";

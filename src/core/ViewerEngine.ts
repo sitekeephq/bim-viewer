@@ -13,6 +13,7 @@ import { CameraNavigator } from "./camera-nav.js";
 import { clipPlanes, DEFAULT_FAR, DEFAULT_NEAR, fitDistance } from "./camera-math.js";
 import { robustFitBox, type Box } from "./fit-box.js";
 import { indexModel, type ElementRecord } from "./element-index.js";
+import { lookTarget, revitViewItems, sceneDirection, type RevitViewCamera, type RevitViews, type RevitViewsRow } from "./revit-views.js";
 import { sortStoreys } from "../tools/storeys.js";
 import { rebaseViewpoint, type IssueViewpoint, type LoadProgress, type LoadStage, type Vec3, type ViewerEngineOptions, type ViewpointMeasurement, type ViewpointSections, type ViewpointVisibility, type ViewRule } from "./types.js";
 
@@ -104,6 +105,12 @@ export class ViewerEngine {
   /** Approximate elements of converted models by model id: GlobalId → reason code (setApproximate). */
   private readonly approx = new Map<string, Record<string, string>>();
   private readonly approxListeners = new Set<() => void>();
+  /** Revit views of converted models by model id (setRevitViews), the view shown and what it hides (local ids). */
+  private readonly revit = new Map<string, { data: RevitViews; label: string | null; camera: boolean }>();
+  private readonly revitActive = new Map<string, number | null>();
+  private readonly revitHidden = new Map<string, number[]>();
+  private readonly revitListeners = new Set<() => void>();
+  private revitRun: Promise<void> = Promise.resolve();
   /** Sections and measurements saved with viewpoints; set by the viewer tools. */
   extras: ViewpointExtrasSource | null = null;
   /** Drawing on demand (render-on-demand.ts); null with renderOnDemand: false. */
@@ -403,6 +410,8 @@ export class ViewerEngine {
     this.placeGrid();
     // Marks the host gave before the model was there apply now.
     if (this.approx.has(modelId)) for (const fn of this.approxListeners) fn();
+    // Revit views the host gave before the model was there: the default view's elements are hidden now.
+    if (this.revit.has(modelId)) void this.queueRevit(() => this.openDefaultRevitView(modelId, false));
     report("drawing", LOAD_SHARE.read);
     // load() resolves here, so the host can fit the camera while the pieces arrive; the drawing
     // goes on and is reported until the worker has sent every piece the camera sees (a forced
@@ -438,6 +447,9 @@ export class ViewerEngine {
     this.placeGrid();
     this.fragments.core.update(true);
     if (this.approx.has(modelId)) for (const fn of this.approxListeners) fn();
+    this.revitActive.delete(modelId);
+    this.revitHidden.delete(modelId);
+    if (this.revit.has(modelId)) this.emitRevit();
   }
 
   /**
@@ -689,6 +701,140 @@ export class ViewerEngine {
     return out;
   }
 
+  // ------------------------------------------------------------------ Revit views
+
+  /**
+   * The 3D views of a model converted from Revit (rvt-rs `--views-json`, revit-views.ts). The model opens with its
+   * default view: the elements that view hides are hidden, and with `camera` the camera moves to the view's. Null
+   * clears the model's views and shows what they hid. `label` names the model in the picker.
+   */
+  setRevitViews(modelId: string, data: RevitViews | null, opts: { label?: string | null; camera?: boolean } = {}): Promise<void> {
+    if (data && data.views.length) {
+      this.revit.set(modelId, { data, label: opts.label ?? null, camera: !!opts.camera });
+      return this.queueRevit(() => this.openDefaultRevitView(modelId, !!opts.camera));
+    }
+    if (!this.revit.delete(modelId)) return this.revitRun;
+    return this.queueRevit(async () => {
+      await this.showRevitHidden(modelId);
+      this.revitActive.delete(modelId);
+      this.emitRevit();
+    });
+  }
+
+  /** Called when the Revit views or the view shown change (the viewer tools render the picker). */
+  onRevitViewsChange(fn: () => void): () => void {
+    this.revitListeners.add(fn);
+    return () => this.revitListeners.delete(fn);
+  }
+
+  /** The loaded models' Revit views for the picker, in load order. */
+  revitViews(): RevitViewsRow[] {
+    const rows: RevitViewsRow[] = [];
+    for (const modelId of this.fragments.list.keys()) {
+      const entry = this.revit.get(modelId);
+      if (!entry) continue;
+      rows.push({ modelId, label: entry.label, views: revitViewItems(entry.data), active: this.revitActive.get(modelId) ?? null });
+    }
+    return rows;
+  }
+
+  /**
+   * Shows a model as its Revit view `viewId` shows it (null: every element, "All elements"): the previous view's
+   * hidden elements come back and this view's are hidden; with `camera` the camera moves to the view's.
+   */
+  setRevitView(modelId: string, viewId: number | null, opts: { camera?: boolean } = {}): Promise<void> {
+    return this.queueRevit(() => this.showRevitView(modelId, viewId, !!opts.camera));
+  }
+
+  /**
+   * Hides again what the Revit views shown hide, after something showed every element ("Tümünü göster", a cleared
+   * search or filter, a viewpoint without its own visibility).
+   */
+  reapplyRevitViews(): Promise<void> {
+    return this.queueRevit(async () => {
+      const hider = this.components.get(OBC.Hider);
+      const map = this.toMap([...this.revitHidden].map(([modelId, ids]) => ({ modelId, ids })));
+      if (Object.keys(map).length) await hider.set(false, map);
+      this.fragments.core.update(true);
+    });
+  }
+
+  /** The Revit views' hidden elements of the loaded models as local ids. */
+  revitHiddenItems(): OBC.ModelIdMap {
+    return this.toMap([...this.revitHidden].map(([modelId, ids]) => ({ modelId, ids })));
+  }
+
+  private queueRevit(fn: () => Promise<void>): Promise<void> {
+    this.revitRun = this.revitRun.then(fn).catch(() => undefined);
+    return this.revitRun;
+  }
+
+  private emitRevit() {
+    for (const fn of this.revitListeners) fn();
+  }
+
+  private async openDefaultRevitView(modelId: string, camera: boolean) {
+    const entry = this.revit.get(modelId);
+    if (!entry || !this.fragments.list.has(modelId)) {
+      this.emitRevit();
+      return;
+    }
+    // A view picked before (the host gave the same model's views again) stays.
+    const active = this.revitActive.has(modelId) ? this.revitActive.get(modelId)! : entry.data.default_view;
+    await this.showRevitView(modelId, active, camera && active !== null);
+  }
+
+  private async showRevitHidden(modelId: string) {
+    const ids = this.revitHidden.get(modelId);
+    this.revitHidden.delete(modelId);
+    if (ids?.length && this.fragments.list.has(modelId)) await this.components.get(OBC.Hider).set(true, { [modelId]: new Set(ids) });
+  }
+
+  private async showRevitView(modelId: string, viewId: number | null, camera: boolean) {
+    const model = this.fragments.list.get(modelId);
+    const entry = this.revit.get(modelId);
+    if (!model || !entry) return;
+    const view = viewId === null ? null : (entry.data.views.find((v) => v.id === viewId) ?? null);
+    await this.showRevitHidden(modelId);
+    const ids = view ? await localIds(model, view.hidden) : [];
+    if (!this.fragments.list.has(modelId)) return;
+    if (ids.length) await this.components.get(OBC.Hider).set(false, { [modelId]: new Set(ids) });
+    this.revitHidden.set(modelId, ids);
+    this.revitActive.set(modelId, view ? view.id : null);
+    if (camera && view?.camera) await this.applyRevitCamera(modelId, view.camera);
+    this.fragments.core.update(true);
+    this.emitRevit();
+  }
+
+  /**
+   * The camera of a Revit view: a camera (perspective) view from its own eye along its own direction; an
+   * orthographic 3D view (such as {3D}) along its direction, framing what is shown. Roll is not kept (the
+   * viewer's camera does not roll); the projection stays the viewer's.
+   */
+  private async applyRevitCamera(modelId: string, cam: RevitViewCamera) {
+    const controls = this.world.camera.controls;
+    const eye = await this.ifcToScene(cam.eye, modelId);
+    if (!eye) return;
+    const dir = new THREE.Vector3(...sceneDirection(cam.direction)).normalize();
+    if (dir.lengthSq() < 1e-12) return;
+    this.nav?.settle();
+    if (cam.perspective) {
+      const box = (await this.fitBox()) ?? this.sceneBox;
+      const center = box && !box.isEmpty() ? box.getCenter(new THREE.Vector3()) : null;
+      const target = cam.target ? await this.ifcToScene(cam.target, modelId) : null;
+      const at = lookTarget(eye.toArray() as Vec3, dir.toArray() as Vec3, center ? (center.toArray() as Vec3) : null, target ? (target.toArray() as Vec3) : null);
+      await controls.setFocalOffset(0, 0, 0, false);
+      await controls.setLookAt(eye.x, eye.y, eye.z, at[0], at[1], at[2], false);
+    } else {
+      // The direction first, then frame the model from it.
+      const at = eye.clone().add(dir);
+      await controls.setLookAt(eye.x, eye.y, eye.z, at.x, at.y, at.z, false);
+      const box = (await this.fitBox()) ?? this.sceneBox;
+      if (box && !box.isEmpty()) await this.frameBox(box, 1.1);
+    }
+    this.fragments.core.update(true);
+  }
+
   /** Current camera, loaded models and selection as an issue viewpoint (with a snapshot). */
   async viewpoint(): Promise<IssueViewpoint> {
     this.nav?.settle();
@@ -846,6 +992,8 @@ export class ViewerEngine {
     if (!this.fragments.list.size) return;
     const hider = this.components.get(OBC.Hider);
     await hider.set(true);
+    // A viewpoint that hides nothing of its own, or only some elements, keeps the Revit views' hiding.
+    if (!v || v.defaultVisible) await this.reapplyRevitViews();
     if (!v) return;
     const map: OBC.ModelIdMap = {};
     for (const [modelId, model] of this.fragments.list) {
@@ -1066,7 +1214,10 @@ export class ViewerEngine {
 
   async clearMatches(showAll = true): Promise<void> {
     if (this.highlighter.styles.has("q-match") && this.highlighter.selection["q-match"]) await this.highlighter.clear("q-match");
-    if (showAll && this.fragments.list.size) await this.components.get(OBC.Hider).set(true);
+    if (showAll && this.fragments.list.size) {
+      await this.components.get(OBC.Hider).set(true);
+      await this.reapplyRevitViews();
+    }
     this.fragments.core.update(true);
   }
 
@@ -1228,6 +1379,7 @@ export class ViewerEngine {
       await model.resetColor(undefined);
       await model.resetOpacity(undefined);
     }
+    await this.reapplyRevitViews();
     this.fragments.core.update(true);
   }
 
@@ -1428,13 +1580,17 @@ export class ViewerEngine {
 
   async clearItems(showAll = true): Promise<void> {
     if (this.highlighter.styles.has("vt-filter") && this.highlighter.selection["vt-filter"]) await this.highlighter.clear("vt-filter");
-    if (showAll && this.fragments.list.size) await this.components.get(OBC.Hider).set(true);
+    if (showAll && this.fragments.list.size) {
+      await this.components.get(OBC.Hider).set(true);
+      await this.reapplyRevitViews();
+    }
     this.fragments.core.update(true);
   }
 
-  /** Shows every element again but keeps the clash colours. */
+  /** Shows every element again but keeps the clash colours (and what the Revit views shown hide). */
   async showAll(): Promise<void> {
     await this.components.get(OBC.Hider).set(true);
+    await this.reapplyRevitViews();
     this.fragments.core.update(true);
   }
 

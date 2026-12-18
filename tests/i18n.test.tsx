@@ -33,6 +33,7 @@ const state: ToolsState = {
   hidden: false,
   approxMode: "show",
   approxCount: 0,
+  revitViews: [],
   helpOpen: false,
   hint: null,
 };

@@ -98,6 +98,9 @@
 /* Approximate geometry of converted models: switch in the visibility panel, legend of "Vurgula". The swatch is
    hatched so it reads as "not the real shape" next to the translucent colour in the model (APPROX_COLOR). */
 .vt-approx { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+.vt-revit-row { display: flex; flex-direction: column; gap: 2px; margin-bottom: 6px; }
+.vt-revit-row > select { width: 100%; max-width: 100%; font-size: 12px; }
+.vt-revit-model { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vt-approx-title { display: flex; align-items: center; gap: 6px; font-weight: 600; margin-bottom: 4px; }
 .vt-approx-seg { flex-direction: row; border-bottom: 0; margin: 0; padding: 0; }
 .vt-approx-seg > button { flex: 1; font-size: 12px; border-color: var(--border); }

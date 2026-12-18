@@ -122,6 +122,26 @@ them translucent sand (`APPROX_COLOR`) with a legend over the canvas, "Gizle" hi
 them hidden). A selected marked element has `selected.approximate`, and `PropertiesPanel` shows
 "Geometri: yaklaşık (kayıt kutusu)". Marks set before a model is loaded apply once it is.
 
+### Revit views
+
+From 0.14.0 a host can hand the viewer the 3D views of a Revit model converted to IFC, as
+[rvt-rs](https://github.com/sitekeephq/rvt-rs) writes them with `rvt-ifc --views-json` (schema
+`rvt-rs/revit-views/1`): for each view its camera and the GlobalIds of the elements it hides (hidden elements and
+categories turned off), and which view the model opens with (the first 3D view of the Publish Settings, else the
+Starting View if it is a 3D view, else `{3D}`).
+
+```ts
+const views = parseRevitViews(json); // null when it is not such a list
+await engine.setRevitViews(modelId, views, { label: "Model.rvt", camera: true }); // null clears the model
+```
+
+The model then opens in its default view: its hidden elements are hidden, and with `camera: true` the camera takes
+the view's eye and direction (perspective views look from their eye, orthographic ones frame the visible model from
+their direction). The visibility panel shows a "Revit views" picker (`RevitViewsPicker`): the published views first,
+then the others, and "All elements"; `tools.selectRevitView(modelId, viewId | null)`, `state.revitViews`. One complete
+IFC stays loaded, so switching views needs no new conversion. The view's phase filter, parameter filters and section
+box are not applied (`view.not_applied`). Views set before a model is loaded apply once it is.
+
 ### Rendering and pausing
 
 From 0.12.0 the viewer draws a frame only when something changed: the camera, the canvas size, the
